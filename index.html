@@ -191,9 +191,9 @@ function sectAt(z) {
 }
 // The break does not run at a steady pace: it surges and backs off by up to about 1.8 m/s.
 function surgeAt() { return 1.2 * Math.sin(WPH * 0.031) + 0.6 * Math.sin(WPH * 0.083 + 1); }
-function waveH(z) { return HMAX * (0.55 + 0.45 * clamp(1 + z / 75, 0, 1)) * sectAt(z); }
+function waveH(z) { return HMAX * (0.66 + 0.34 * clamp(1 + z / 75, 0, 1)) * sectAt(z); }
 // Sections: one slot every 62 m. 1 crumble (float over it), 2 bowl (the lip throws over: ride inside it), 3 closeout (the top dumps: go under or jump it).
-var SLOT = 62, FLEN = [0, 16, 30, 15];
+var SLOT = 62, FLEN = [0, 16, 38, 15];
 function slotType(k) {
   if (k < 0) return 0;
   var m = ZONES[Math.floor((130 + k * SLOT) / ZLEN) % 4].mix, r = hash1(k);
@@ -208,7 +208,7 @@ function rowAt(z) {
   var d = -z, p = d + WPH - 110, type = 0, k = -1, e = 0, dump = 0;
   if (p >= 0) {
     k = Math.floor(p / SLOT); var t = slotType(k), q = p - k * SLOT - 8, L = FLEN[t];
-    if (t && q > 0 && q < L) { type = t; e = sstep(Math.min(q, L - q) / (t === 2 ? 7 : 5)); } else k = -1;
+    if (t && q > 0 && q < L) { type = t; e = sstep(Math.min(q, L - q) / (t === 2 ? 13 : 5)); } else k = -1;
   }
   var H = waveH(z), c = clamp(0.1 + 0.9 * (1 + z / 34), 0.1, 1);
   c = Math.max(c, 0.36 * sstep(Math.sin((d + WPH) * 0.07 - WPH * 0.21) * 1.6 - 0.4));      // pulses of feathering lip run along the crest
@@ -217,21 +217,25 @@ function rowAt(z) {
   RW.H = H; RW.c = c; RW.type = type; RW.k = k; RW.e = e; RW.dump = dump;
   return RW;
 }
-// Cross-section of the wave at distance z along the line (foam front at z = 0, open face at z < 0).
-// u 0..0.7 is the rideable face from the flat to the lip, u 0.7..1 is the lip (curling near the foam and in bowls).
+// Cross-section of the wave at distance z along the line (foam front at z = 0, open face at z < 0). One continuous strip:
+// u 0..0.7    the rideable face, from the flat up to the crest
+// u 0.7..0.85 the underside of the lip, from the crest out to its tip. The lip follows the path of thrown water and grows with c, so a feathering crest is a short visor and a bowl is a full curtain
+// u 0.85..0.95 the top of the lip, from the tip back to the crest (the lip is thick at the crest and thin at the tip)
+// u 0.95..1   the back of the wave, down to the sea behind
 function profile(u, z, o) {
   var rw = rowAt(z), H = rw.H, c = z > 0 ? 1 : rw.c, x, y;
   if (u <= 0.7) {
     var t = u / 0.7; x = FACE * (1 - t); y = H * Math.pow(t, 1.7 + 0.9 * c);
   } else {
-    var q = (u - 0.7) / 0.3, bx = -14 * q, by = H * Math.pow(1 - q, 1.5);
-    var th = q * 1.9, cx = 0.56 * FACE * Math.sin(th), cy = H * (1 + 0.12 * Math.sin(th) - 0.42 * (1 - Math.cos(th)));
-    var k = c * c * (3 - 2 * c); x = bx + (cx - bx) * k; y = by + (cy - by) * k;
+    var k = c * c * (3 - 2 * c), tm = Math.pow(k, 0.8), R = 0.6 * FACE, th0 = 0.13 * H * Math.sqrt(k) + 0.12, tau, th;
+    if (u <= 0.85) { tau = (u - 0.7) / 0.15 * tm; x = R * tau; y = H * (1 + 0.5 * tau - 1.14 * tau * tau); }
+    else if (u <= 0.95) { var w = (u - 0.85) / 0.1; tau = (1 - w) * tm; th = th0 * (0.08 + 0.92 * w); x = R * tau - 0.3 * th; y = H * (1 + 0.5 * tau - 1.14 * tau * tau) + th; }
+    else { var qb = (u - 0.95) / 0.05; x = -0.3 * th0 - 14 * qb; y = (H + th0) * Math.pow(1 - qb, 1.5); }
   }
-  if (z > 0) {
-    var f = clamp(z / 6, 0, 1);
-    var px = u <= 0.7 ? FACE * (1 - u / 0.7) : -5.6 * (u - 0.7) / 0.3;
-    var py = 2.3 * Math.pow(Math.sin(Math.PI * clamp(u / 0.85, 0, 1)), 0.6) * (1 - clamp((z - 8) / 8, 0, 1));
+  if (z > 0) {      // behind the break everything collapses into a pile of white water that flattens out
+    var f = clamp(z / 6, 0, 1), q = u > 0.7 ? (u - 0.7) / 0.3 : 0;
+    var px = u <= 0.7 ? FACE * (1 - u / 0.7) : -5.6 * q;
+    var py = (2.3 + 1.1 * Math.sin(Math.PI * clamp(z / 7, 0, 1))) * Math.pow(Math.sin(Math.PI * clamp(u / 0.85, 0, 1)), 0.6) * (1 - clamp((z - 8) / 8, 0, 1));
     x += (px - x) * f; y += (py - y) * f;
   }
   o.x = x; o.y = y; return o;
@@ -489,7 +493,7 @@ var sunLight = new THREE.DirectionalLight(0xfff0cc, 0.9); sunLight.position.set(
 // ---------- The coast: landmarks fixed to the sea floor, so they come out of the haze ahead, slide past and fall behind as the wave runs down the line ----------
 var world = [], LOOP = ZLEN * 4;
 (function buildWorld() {
-  var L = function (c) { return new THREE.MeshLambertMaterial({ color: c, flatShading: true }); };
+  var L = function (c) { return new THREE.MeshPhongMaterial({ color: c, flatShading: true, shininess: 0 }); };
   var rockM = L(0x5b5f5c), rock2 = L(0x70695d), green = L(0x3f8f5a), sand = L(0xe6d3a3), wood = L(0x7a5a3c), white = L(0xf4f1e8), red = L(0xd8402c), navy = L(0x1d3b5c), leaf = L(0x2f9a57);
   function M(geo, mat, x, y, z, parent) { var m = new THREE.Mesh(geo, mat); m.position.set(x || 0, y || 0, z || 0); parent.add(m); return m; }
   function add(pz, x, g, bob) { g.position.x = x; g.userData = { p: pz, bob: bob || 0, ph: world.length * 1.9 }; scene.add(g); world.push(g); return g; }
@@ -610,6 +614,9 @@ var WATER_FS = [
   '  vec3 body=mix(uDeep,uShallow,clamp(vThin*(0.5+0.65*back),0.0,1.0));',
   '  body+=vec3(0.30,0.52,0.30)*pow(vThin,3.0)*back*0.7;',
   '  body*=0.72+0.34*clamp(dot(n,uSunDir)*0.5+0.5,0.0,1.0)+0.1*h0;',
+  '  float steep=clamp(1.0-abs(N.y),0.0,1.0);',                         // on the steep face the water is drawn up in long streaks toward the lip
+  '  float streak=noise(vec2(q.y*2.3,q.x*0.16))*0.6+noise(vec2(q.y*5.1+3.0,q.x*0.3))*0.4;',
+  '  body*=1.0+(streak-0.5)*0.42*steep*(1.0-uSea);',
   '  vec3 col=mix(body,sky,fres*0.8)+vec3(1.0,0.95,0.82)*spec;',
   '  float wash=uSea*smoothstep(0.0,6.0,vW.z)*(1.0-smoothstep(30.0,150.0,vW.z))*smoothstep(-16.0,-5.0,vW.x)*(1.0-smoothstep(12.0,24.0,vW.x))*0.62;',
   '  float fa=clamp(vFoam+wash,0.0,1.0);',
@@ -628,15 +635,15 @@ var waterMat = new THREE.ShaderMaterial({ uniforms: waterU, vertexShader: WATER_
 var seaU = {}; for (var uk in waterU) seaU[uk] = waterU[uk]; seaU.uSea = { value: 1 };
 var seaMat = new THREE.ShaderMaterial({ uniforms: seaU, vertexShader: WATER_VS, fragmentShader: WATER_FS });
 
-var waveGeo, WNU = 50, WFACE = 28, wzs = [], wus = [], wLump;      // 28 strips up the face, 22 around the lip
+var waveGeo, WNU = 60, WFACE = 28, wzs = [], wus = [], wLump;      // strips: 28 up the face, 14 under the lip, 10 over it, 8 down the back
 (function buildWave() {
   var z = 16; while (z > -330) { wzs.push(z); z -= z > -45 ? 1 : 1 + (-45 - z) * 0.05; }
-  for (var wi = 0; wi <= WNU; wi++) wus.push(wi <= WFACE ? 0.7 * wi / WFACE : 0.7 + 0.3 * (wi - WFACE) / (WNU - WFACE));
+  for (var wi = 0; wi <= WNU; wi++) wus.push(wi <= 28 ? 0.7 * wi / 28 : wi <= 42 ? 0.7 + 0.15 * (wi - 28) / 14 : wi <= 52 ? 0.85 + 0.1 * (wi - 42) / 10 : 0.95 + 0.05 * (wi - 52) / 8);
   var R = WNU + 1, n = wzs.length * R, pos = new Float32Array(n * 3), foam = new Float32Array(n), thin = new Float32Array(n), idx = [];
   wLump = new Float32Array(n);
   for (var j = 0; j < wzs.length; j++) for (var i = 0; i < R; i++) {
     var v = j * R + i, u = wus[i], zz = wzs[j];
-    wLump[v] = zz > 0 && u > 0.05 && u < 0.95 ? Math.random() * 0.4 * clamp(zz / 3, 0, 1) * (1 - clamp((zz - 8) / 8, 0, 1)) : 0;
+    wLump[v] = Math.random() * 6.283;      // each point of the white water boils on its own beat
     pos[v * 3 + 2] = zz;
   }
   for (j = 0; j < wzs.length - 1; j++) for (i = 0; i < WNU; i++) {
@@ -665,18 +672,24 @@ function updateWave(now) {      // follow the moving sections: heights, thrown l
   var pos = waveGeo.attributes.position.array, nor = waveGeo.attributes.normal.array, fo = waveGeo.attributes.aFoam.array, th = waveGeo.attributes.aThin.array, R = WNU + 1, J = wzs.length, v = 0, i, j;
   for (j = 0; j < J; j++) {
     var zz = wzs[j], rw = rowAt(zz), type = rw.type, e = rw.e, dump = rw.dump, kc = zz > 0 ? 1 : sstep(rw.c), behind = clamp((zz + 2.5) / 3.5, 0, 1), top = 1 - 0.66 * dump;
+    var boil = zz > 0 ? 0.55 * clamp(zz / 2, 0, 1) * (1 - clamp((zz - 8) / 8, 0, 1)) : 0, lipW = Math.max(kc, Math.min(1, (1 - kc) * 0.75));
     for (i = 0; i < R; i++, v++) {
-      var u = wus[i]; profile(u, zz, _wo); var y = _wo.y + wLump[v];
-      var t = u < 0.7 ? u / 0.7 : 1, q = u > 0.7 ? (u - 0.7) / 0.3 : 0;
-      var f = 0.45 * clamp((t - 0.9) / 0.1, 0, 1) * (1 - q);            // feathering along the crest
-      if (q > 0) f = Math.max(f, kc < 0.5 ? Math.min(1, q * 1.7) * kc : kc * (0.06 + 0.94 * sstep((q - 0.55) / 0.42)));      // a feathering crest is white; a thrown lip is glassy with a white edge
-      if (behind > f) f = behind;                                       // white water at and behind the break
-      if (type === 1) { if (t > 0.55 && u < 0.82) { var c = e * clamp((t - 0.55) / 0.12, 0, 1) * 0.95; if (c > f) f = c; y += c * 0.25 * Math.sin(i * 2.3 + j * 1.7); } }
-      else if (type === 3 && dump > 0 && t > top) {                     // a closeout: white water avalanches down from the top
-        var c3 = e * Math.min(1, dump * 1.3) * clamp((t - top) / 0.1, 0, 1); if (c3 > f) f = c3;
-        y += c3 * 0.5 * (0.6 + Math.sin(i * 2.3 + j * 1.7 + now * 0.009));
-      }
-      pos[v * 3] = _wo.x; pos[v * 3 + 1] = y; fo[v] = f; th[v] = q > 0 ? 1 - q * (1 - kc) * 0.8 : Math.pow(t, 1.2);
+      var u = wus[i]; profile(u, zz, _wo); var y = _wo.y, f = 0, thn;
+      if (u <= 0.7) {
+        var t = u / 0.7; thn = Math.pow(t, 1.2);
+        f = 0.45 * clamp((t - 0.9) / 0.1, 0, 1) * (1 - kc);                                   // feathering along the crest; glassy where the lip has thrown
+        if (type === 1) { if (t > 0.55) { var c = e * clamp((t - 0.55) / 0.12, 0, 1) * 0.95; if (c > f) f = c; y += c * 0.25 * Math.sin(i * 2.3 + j * 1.7); } }
+        else if (type === 3 && dump > 0 && t > top) {                                         // a closeout: white water avalanches down from the top
+          var c3 = e * Math.min(1, dump * 1.3) * clamp((t - top) / 0.1, 0, 1); if (c3 > f) f = c3;
+          y += c3 * 0.5 * (0.6 + Math.sin(i * 2.3 + j * 1.7 + now * 0.009));
+        }
+      } else if (u <= 0.85) { var wq = (u - 0.7) / 0.15; thn = 1; f = Math.max(lipW * sstep((wq - 0.7) / 0.3), (1 - kc) * 0.5); }      // under the lip: glass, white only toward the tip
+      else if (u <= 0.95) { var wo = (u - 0.85) / 0.1; thn = 0.92; f = Math.max(lipW * (0.12 + 0.88 * sstep((0.34 - wo) / 0.34)), 0.4 * (1 - kc), 0.3 * sstep((wo - 0.75) / 0.25)); }
+      else { var qb = (u - 0.95) / 0.05; thn = 1 - 0.8 * qb; f = 0.3 * Math.pow(1 - qb, 5); }
+      if (type === 3 && dump > 0 && u > 0.7 && u <= 0.95) f = Math.max(f, e * dump);
+      if (behind > f) f = behind;                                                             // white water at and behind the break
+      if (boil > 0 && u > 0.04 && u < 0.97) y += boil * (0.5 + 0.5 * Math.sin(now * 0.007 + wLump[v])) * (0.6 + 0.4 * Math.sin(now * 0.0031 + wLump[v] * 3));
+      pos[v * 3] = _wo.x; pos[v * 3 + 1] = y; fo[v] = f; th[v] = thn;
     }
   }
   for (j = 0, v = 0; j < J; j++) for (i = 0; i < R; i++, v++) {
@@ -825,15 +838,31 @@ for (var pi = 0; pi < PN; pi++) pPos[pi * 3 + 1] = -100;
 var pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
 var points = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.5, map: dotTex, transparent: true, opacity: 0.9, depthWrite: false }));
 points.frustumCulled = false; scene.add(points);
-function emit(x, y, z, n, spread, up) {
+function emit(x, y, z, n, spread, up, wind) {
   for (var i = 0; i < n; i++) {
     var k = pNext; pNext = (pNext + 1) % PN;
     pPos[k * 3] = x + (Math.random() - 0.5) * spread; pPos[k * 3 + 1] = y + Math.random() * 0.4; pPos[k * 3 + 2] = z + (Math.random() - 0.5) * spread;
-    pVel[k * 3] = (Math.random() - 0.3) * 4; pVel[k * 3 + 1] = up * (0.4 + Math.random()); pVel[k * 3 + 2] = 3 + Math.random() * 5;
+    pVel[k * 3] = (Math.random() - 0.3) * 4 + (wind || 0); pVel[k * 3 + 1] = up * (0.4 + Math.random()); pVel[k * 3 + 2] = 3 + Math.random() * 5;
     pLife[k] = 0.6 + Math.random() * 0.7;
   }
 }
+// Mist: a few big soft puffs that hang over the impact zone and wherever the wave dumps.
+var MN = 70, mPos = new Float32Array(MN * 3), mVel = new Float32Array(MN * 3), mLife = new Float32Array(MN), mNext = 0;
+for (var mi = 0; mi < MN; mi++) mPos[mi * 3 + 1] = -100;
+var mGeo = new THREE.BufferGeometry(); mGeo.setAttribute('position', new THREE.BufferAttribute(mPos, 3));
+var mist = new THREE.Points(mGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 4.5, map: dotTex, transparent: true, opacity: 0.13, depthWrite: false }));
+mist.frustumCulled = false; scene.add(mist);
+function puff(x, y, z) {
+  var k = mNext; mNext = (mNext + 1) % MN;
+  mPos[k * 3] = x; mPos[k * 3 + 1] = y; mPos[k * 3 + 2] = z; mVel[k * 3] = Math.random() - 1.2; mVel[k * 3 + 1] = 1 + Math.random() * 1.6; mVel[k * 3 + 2] = 3 + Math.random() * 3; mLife[k] = 1.2 + Math.random();
+}
 function stepParticles(dt) {
+  for (var m = 0; m < MN; m++) {
+    if (mLife[m] <= 0) continue;
+    mLife[m] -= dt; mVel[m * 3 + 1] -= 1.2 * dt; mPos[m * 3] += mVel[m * 3] * dt; mPos[m * 3 + 1] += mVel[m * 3 + 1] * dt; mPos[m * 3 + 2] += mVel[m * 3 + 2] * dt;
+    if (mLife[m] <= 0) mPos[m * 3 + 1] = -100;
+  }
+  mGeo.attributes.position.needsUpdate = true;
   for (var k = 0; k < PN; k++) {
     if (pLife[k] <= 0) continue;
     pLife[k] -= dt; pVel[k * 3 + 1] -= 12 * dt;
@@ -1279,11 +1308,13 @@ function tick(now) {
   flow += W * dt; waterU.uFlow.value = flow % 4096; waterU.uTime.value = skyTime.value = (now / 1000) % 3600;
   trailMe.update(me, dt); trailRv.update(rival, dt);
   emit((Math.random()) * 9, 1.6, Math.random() * 8 - 1, 3, 2.5, 3);          // white water at the break
-  for (var li = 0; li < 6; li++) {                                             // spray off every thrown lip, and an explosion of white water where a closeout dumps
-    var lz = -Math.random() * (li < 2 ? 16 : 70), lr = rowAt(lz), lc = lr.c, lt = lr.type, ld = lr.dump, le = lr.e;
-    if (lc > 0.5) { profile(0.7 + 0.3 * Math.random(), lz, oa); emit(oa.x, oa.y, lz, 1, 0.8, 1.2); }
-    if (lt === 3 && le > 0.3 && ld > 0.05 && ld < 0.97) { profile(0.7 * (1 - 0.6 * ld * Math.random()), lz, oa); emit(oa.x + 0.5, oa.y + 0.4, lz, 4, 1.6, 5); }
+  for (var li = 0; li < 7; li++) {                                             // spray: off the tip of every thrown lip, blown back off a feathering crest, and exploding where a closeout dumps
+    var lz = -Math.random() * (li < 2 ? 16 : 75), lr = rowAt(lz), lc = lr.c, lt = lr.type, ld = lr.dump, le = lr.e;
+    if (lc > 0.5) { profile(0.8 + 0.07 * Math.random(), lz, oa); emit(oa.x, oa.y, lz, 1, 0.8, 0.6); }
+    else if (lc > 0.2) { profile(0.9, lz, oa); emit(oa.x, oa.y, lz, 1, 0.6, 2.2, -5); }
+    if (lt === 3 && le > 0.3 && ld > 0.05 && ld < 0.97) { profile(0.7 * (1 - 0.6 * ld * Math.random()), lz, oa); emit(oa.x + 0.5, oa.y + 0.4, lz, 4, 1.6, 5); if (li === 0) puff(oa.x + 1, oa.y + 1, lz); }
   }
+  if (Math.random() < 0.5) puff(2 + Math.random() * 8, 1.5 + Math.random() * 2, Math.random() * 5);      // the impact zone smokes
   if (me.state === 0 && Math.abs(me.a) > 0.35) emit(pMe.x, pMe.y + 0.2, pMe.z + 1.2, Math.abs(me.a) > 0.8 ? 3 : 1, 0.6, 2 + me.v * 0.16);
   if (rival.state === 0 && Math.abs(rival.a) > 0.35) emit(pRv.x, pRv.y + 0.2, pRv.z + 1, 1, 0.5, 3);
   if (me.state === 2 && me.wipeT > 1.3) emit(pMe.x, pMe.y + 0.3, pMe.z, 6, 1.5, 5);
@@ -1301,10 +1332,11 @@ function tick(now) {
   } else {
     // chase camera: low and out on the flat side so the face and lip tower over the surfer; inside a barrel it tucks in behind and looks out of the tube
     var portrait = camera.aspect < 1;
-    tubeCam += ((me.inBarrel && me.state === 0 ? 1 : 0) - tubeCam) * Math.min(1, dt * 3.5);
-    var cx = (portrait ? 4.2 : 5.4) * (1 - tubeCam) + 1.5 * tubeCam, cy = (2.3 + me.y * 0.15) * (1 - tubeCam) + 1.5 * tubeCam, cz = (portrait ? 9.5 : 8.5) * (1 - tubeCam) + clamp(me.d - 1.5, 2.6, 6.2) * tubeCam;      // never back into the white water
+    var over = me.state === 0 ? sstep((rowAt(-me.d).c - 0.4) / 0.35) : 0;      // a lip is thrown overhead: get the camera in under it, or the curtain hides the surfer
+    tubeCam += (Math.max(me.inBarrel && me.state === 0 ? 1 : 0, over) - tubeCam) * Math.min(1, dt * 3.5);
+    var cx = (portrait ? 4.2 : 5.4) * (1 - tubeCam) + 0.5 * tubeCam, cy = (2.3 + me.y * 0.15) * (1 - tubeCam) + 1.2 * tubeCam, cz = (portrait ? 9.5 : 8.5) * (1 - tubeCam) + clamp(me.d - 1.5, 2.6, 6.2) * tubeCam;      // never back into the white water
     tmp.set(pMe.x + cx, pMe.y + cy, pMe.z + cz);
-    camLook.lerp(P.set(pMe.x - 3.2 + 3.6 * tubeCam, pMe.y + 2.3 - 1.0 * tubeCam, pMe.z - 12), Math.min(1, dt * 6));
+    camLook.lerp(P.set(pMe.x - 3.2 + 4.2 * tubeCam, pMe.y + 2.3 - 1.2 * tubeCam, pMe.z - 12), Math.min(1, dt * 6));
   }
   camPos.lerp(tmp, Math.min(1, dt * 5)); camera.position.copy(camPos);
   if (TEST && TEST.cam) { camera.position.set(pMe.x + TEST.cam[0], pMe.y + TEST.cam[1], pMe.z + TEST.cam[2]); camLook.set(pMe.x + TEST.cam[3], pMe.y + TEST.cam[4], pMe.z + TEST.cam[5]); }

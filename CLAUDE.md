@@ -4,7 +4,7 @@
 
 ## Layout of index.html
 
-- First `<script>` (between `/*SIM*/` and `/*ENDSIM*/`): pure game logic, no rendering. `rowAt(z)` describes the wave at one distance along the line (height, how far the lip is thrown, which section is there), `profile(u, z)` is the cross-section built from it, `Surfer` is the physics and scoring, `botInput` is the bot. It can be run in Node on its own.
+- First `<script>` (between `/*SIM*/` and `/*ENDSIM*/`): pure game logic, no rendering. `rowAt(z)` describes the wave at one distance along the line (height, how far the lip is thrown, which section is there), `profile(u, z)` is the cross-section built from it (one continuous strip: u 0..0.7 the face, 0.7..0.85 the underside of the lip out to its tip, 0.85..0.95 the top of the lip back to the crest, 0.95..1 the back of the wave; the lip follows the path of thrown water and its length grows with `c`), `Surfer` is the physics and scoring, `botInput` is the bot. It can be run in Node on its own.
 - Second `<script>`: three.js r128 scene, HUD, input, networking, main loop (`tick`).
 - Coordinates: the breaking foam front is at z = 0, the open face is at z < 0. A surfer is `d` metres ahead of the foam and `s` (0..1) up the face. `WPH` is how far the water has travelled; everything on the wave is laid out along `p = d + WPH`, so a feature appears far down the line and travels toward the break, and both players see the same wave. `WSEED` (set to the heat number `ep`) picks the order of the sections.
 - Wave features: sets (`setAt`, a 150 m stretch of bigger swell every 340 m) and one section slot every 62 m (`slotType`): 1 crumble (ride high over it for a floater), 2 bowl (the lip throws over; riding inside it is a tube), 3 closeout (the top dumps once it is within about 38 m of the break; be low or in the air). The pocket next to the foam is also a barrel: a mid-high line settles at about d = 4.5 and the foam closes in the longer `barrelT` runs.
@@ -34,6 +34,7 @@ Headless check of the logic: extract the first script and loop `botInput` + `Sur
 - The game is still one wave you cannot leave. A free-roam version (paddling, choosing between waves) would need new physics, camera and netcode.
 
 - None of the wave or scoring changes have been played by a person yet; the numbers come from bot heats. Likely to need tuning: how often closeouts come, how fast the foam closes in on a barrel, and whether the bot (about 10,000 a heat) is beatable by a new player.
+- The chase camera moves in under any lip thrown over the surfer (`tubeCam`), because from outside the curtain hides them. Keep that if the lip shape changes.
 - The barrel camera next to the foam sits close behind the surfer because the white water fills the space behind; it may feel cramped.
 - Performance on older phones is unknown. The renderer drops its pixel ratio when frames run slow, but there is no reduced mesh or particle count.
 - Online play is still not tested between two real devices.
