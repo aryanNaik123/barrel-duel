@@ -475,7 +475,7 @@ var noiseTex = (function () {
   var t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
 })();
 (function sky() {
-  var vs = 'varying vec3 vDir; void main(){ vDir=position; gl_Position=(projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.0)).xyww; }';      // z = w: at the far plane, so it is only shaded where nothing else was drawn
+  var vs = 'varying vec3 vDir; void main(){ vDir=position; gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.0); }';
   var fs = [
     'uniform vec3 uSun,uHor; uniform float uTime,uDay; uniform sampler2D uNoise; varying vec3 vDir;',
     'void main(){ vec3 d=normalize(vDir); float h=max(d.y,0.0);',
@@ -490,9 +490,10 @@ var noiseTex = (function () {
     '  col=mix(col,mix(vec3(0.93,0.90,0.90),vec3(1.0,0.90,0.74),pow(sd,3.0))*(0.9+0.2*cn),cl*0.8);',
     '  gl_FragColor=vec4(col,1.0); }'
   ].join('\n');
-  var dome = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), new THREE.ShaderMaterial({
+  var dome = new THREE.Mesh(new THREE.SphereGeometry(880, 32, 16), new THREE.ShaderMaterial({
     uniforms: { uSun: { value: new THREE.Vector3(-130, 62, -620).normalize() }, uTime: skyTime, uDay: skyDay, uHor: { value: fogCol }, uNoise: { value: noiseTex } }, vertexShader: vs, fragmentShader: fs,
-    side: THREE.BackSide, depthWrite: false, depthTest: true, depthFunc: THREE.LessEqualDepth, fog: false }));
+    side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false }));
+  // Drawn last, as a real sphere just inside the far plane, so it is only shaded where nothing covers it. (Do not pin it exactly to the far plane: some phone GPUs then clip it on and off, which flashes the sky black.)
   dome.frustumCulled = false; dome.renderOrder = 10; scene.add(dome);
 })();
 scene.add(new THREE.HemisphereLight(0xdff7f0, 0x0a5563, 0.85));
@@ -1373,9 +1374,10 @@ function tick(now) {
   var fovT = (camera.aspect < 1 ? 74 : 58) + (phase === 'play' ? clamp((me.v - 12) * 0.9, 0, 12) + (me.boostT > 0 ? 6 : 0) : 0);
   camera.fov += (fovT - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix();
   waterU.uCam.value.copy(camera.position);
+  // Slow phone: when most of the last 90 frames ran under about 45 a second, render fewer pixels (down to 0.7 of the screen's).
+  // Changing size clears the canvas, so it happens here, right before drawing; done after drawing it shows as a black flash.
+  if (!TEST) { if (dt > 0.0225) slowN++; else fastN++; if (slowN + fastN >= 90) { if (slowN > 60 && pxr > 0.7) { pxr = Math.max(0.7, pxr - 0.25); renderer.setPixelRatio(pxr); } slowN = fastN = 0; } }
   renderer.render(scene, camera);
-  // Slow phone: whenever most of the last 40 frames ran under about 50 a second, render fewer pixels (down to 0.7 of the screen's).
-  if (!TEST) { if (dt > 0.0205) slowN++; else fastN++; if (slowN + fastN >= 40) { if (slowN > 24 && pxr > 0.7) { pxr = Math.max(0.7, pxr - 0.2); renderer.setPixelRatio(pxr); resize(); } slowN = fastN = 0; } }
 
   if (!el.hud.hidden) {      // only touch the page when a value actually changed; every write costs layout time
     hudSet('meScore', Math.round(me.score)); hudSet('rvScore', Math.round(rival.score)); hudSet('clock', fmt(phase === 'count' ? HEAT : timeLeft));
