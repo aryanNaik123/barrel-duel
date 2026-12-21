@@ -4,10 +4,12 @@
 
 ## Layout of index.html
 
-- First `<script>` (between `/*SIM*/` and `/*ENDSIM*/`): pure game logic, no rendering. `profile(u, z)` is the wave cross-section, `Surfer` is the physics and scoring, `botInput` is the bot. It can be run in Node on its own.
+- First `<script>` (between `/*SIM*/` and `/*ENDSIM*/`): pure game logic, no rendering. `rowAt(z)` describes the wave at one distance along the line (height, how far the lip is thrown, which section is there), `profile(u, z)` is the cross-section built from it, `Surfer` is the physics and scoring, `botInput` is the bot. It can be run in Node on its own.
 - Second `<script>`: three.js r128 scene, HUD, input, networking, main loop (`tick`).
-- Coordinates: the breaking foam front is at z = 0, the open face is at z < 0. A surfer is `d` metres ahead of the foam and `s` (0..1) up the face. `WPH` is how far the water has travelled; wave sections, rings and crumbling sections are all functions of it so both players see the same wave.
-- Water is one `ShaderMaterial` (`WATER_FS`) shared by the wave mesh and the flat sea. The wave mesh is rebuilt every frame in `updateWave()`.
+- Coordinates: the breaking foam front is at z = 0, the open face is at z < 0. A surfer is `d` metres ahead of the foam and `s` (0..1) up the face. `WPH` is how far the water has travelled; everything on the wave is laid out along `p = d + WPH`, so a feature appears far down the line and travels toward the break, and both players see the same wave. `WSEED` (set to the heat number `ep`) picks the order of the sections.
+- Wave features: sets (`setAt`, a 150 m stretch of bigger swell every 340 m) and one section slot every 62 m (`slotType`): 1 crumble (ride high over it for a floater), 2 bowl (the lip throws over; riding inside it is a tube), 3 closeout (the top dumps once it is within about 38 m of the break; be low or in the air). The pocket next to the foam is also a barrel: a mid-high line settles at about d = 4.5 and the foam closes in the longer `barrelT` runs.
+- Water is one `ShaderMaterial` (`WATER_FS`) shared by the wave mesh and the flat sea. The wave mesh (positions, foam, thin-water glow, normals) is rebuilt every frame in `updateWave()`. The open sea is level with the wave's outer edge from x = FACE outward; keep it that way or a seam shows in the ripples.
+- Surfers are jointed figures posed every frame in `poseRig()` (crouch, lean, shoulder twist, hand targets; knees and elbows come from the two-bone solver `ik`). `place()` picks the pose from the surfer's state.
 
 ## Online play
 
@@ -18,15 +20,15 @@
 
 ## Testing
 
-Open the page with `#test` in the address. `window.__bd.run(frames)` steps the game without waiting for real time and returns the player state; `__bd.input.kl / kr / kg` are left, right and grab; `__bd.me`, `__bd.rival`, `__bd.scene`, `__bd.waterMat` are exposed.
+Open the page with `#test` in the address. `window.__bd.run(frames)` steps the game without waiting for real time and returns the player state; `__bd.input.kl / kr / kg` are left, right and grab; `__bd.me`, `__bd.rival`, `__bd.scene`, `__bd.waterMat` are exposed. `__bd.auto = true` lets the bot steer your surfer; `__bd.cam = [px, py, pz, lx, ly, lz]` fixes the camera relative to your surfer; `__bd.row(z)` is `rowAt`.
+
+Balance check: 300 bot-only heats in Node average about 9,500 points (it was about 27,000 before combos were capped at x3 and the bot was slowed down).
 
 Headless check of the logic: extract the first script and loop `botInput` + `Surfer.step` in Node (advance `WPH += W * dt`).
 
-## Open issues from the first playtest
+## Open issues
 
-- The barrel is hard to get into and stay in: the pocket pull (`d < 10` block in `Surfer.step`) pushes a low line out quickly. Needs tuning so a mid-high line holds position and the curl is visible on screen.
-- The bot scores far more than a first-time player (thousands within 15 seconds). Tone down combo growth or the bot.
-- The wave reads as a gentle slope from the chase camera. Wanted: a more dramatic, more varied wave (bigger face, visible throwing lip, closeout sections, sets).
-- Trick popups are faint when they sit over the sun.
-- A faint line is still visible where the wave mesh meets the flat sea (x = 11).
-- Performance on older phones is unknown; there is no low-detail mode.
+- None of the wave or scoring changes have been played by a person yet; the numbers come from bot heats. Likely to need tuning: how often closeouts come, how fast the foam closes in on a barrel, and whether the bot (about 9,500 a heat) is beatable by a new player.
+- The barrel camera next to the foam sits close behind the surfer because the white water fills the space behind; it may feel cramped.
+- Performance on older phones is unknown. The renderer drops its pixel ratio when frames run slow, but there is no reduced mesh or particle count.
+- Online play is still not tested between two real devices.
