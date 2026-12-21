@@ -27,12 +27,13 @@
 
 Open the page with `#test` in the address. `window.__bd.run(frames)` steps the game without waiting for real time and returns the player state; `__bd.input.kl / kr / kg` are left, right and grab; `__bd.me`, `__bd.rival`, `__bd.scene`, `__bd.waterMat` are exposed. `__bd.auto = true` lets the bot steer your surfer; `__bd.cam = [px, py, pz, lx, ly, lz]` fixes the camera relative to your surfer; `__bd.row(z)` is `rowAt`.
 
-Balance check: 300 bot-only heats in Node average about 10,000 points (it was about 27,000 before combos were capped at x3 and the bot was slowed down).
+Balance check (300 heats in Node, bot alone): `botInput` takes a skill from 0 to 1 and averages about 3,500 points at 0.05, 9,000 at 0.45 and 13,000 at 1. In practice heats the skill follows the score gap, so the bot stays near the player. A scripted novice (zigzags, lets go of spins at random, ignores sections) averages about 8,000 with 2 to 3 wipeouts. Combo, boost and final rush multiply only up to x6. In the air, a near miss (30 to 66 degrees off a half turn) eases toward a clean landing when the player is not steering.
 
 Headless check of the logic: extract the first script and loop `botInput` + `Surfer.step` in Node (advance `WPH += W * dt`).
 
 ## Open issues
 
+- Sound is all generated in the page (`tone`, `burst`, the looping roar); it has not been listened to on a device, so levels may need adjusting.
 - The game is still one wave you cannot leave. A free-roam version (paddling, choosing between waves) would need new physics, camera and netcode.
 
 - None of the wave or scoring changes have been played by a person yet; the numbers come from bot heats. Likely to need tuning: how often closeouts come, how fast the foam closes in on a barrel, and whether the bot (about 10,000 a heat) is beatable by a new player.

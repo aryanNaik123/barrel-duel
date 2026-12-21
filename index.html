@@ -108,6 +108,9 @@ label.lab .field{letter-spacing:0;text-transform:none}
 .final{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}
 .final div{display:flex;flex-direction:column;gap:4px}
 .final div+div{text-align:right;align-items:flex-end}
+.stats{display:grid;grid-template-columns:1fr auto;gap:5px 14px;margin:2px 0 6px;font-size:13px;line-height:1.3}
+.stats span{opacity:.72}
+.stats b{font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
 .final b{font-weight:300;font-size:44px;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 </style>
 
@@ -130,7 +133,7 @@ label.lab .field{letter-spacing:0;text-transform:none}
     <p class="note" id="net" role="status">Connecting to the lineup…</p>
     <details class="how"><summary>How to play</summary><ol>
       <li>Hold the left side to climb the wave, the right side to drop down it. Dropping builds speed.</li>
-      <li>Hit the lip fast to launch. Hold one side to spin, land near a half turn or you wipe out. Both thumbs grab.</li>
+      <li>Hit the lip fast to launch. Hold one side to spin and let go before you land. Land near a half or full turn; a near miss straightens itself, a turn left half done is a wipeout. Both thumbs grab.</li>
       <li>Ride mid-high just ahead of the white water and the wave pulls you into the barrel. It pays while you stay and again when you come out, but the foam closes in the longer you sit. Drop low to get out.</li>
       <li>A slow turn off the lip is a snap. Snap next to your rival to spray them and steal their speed.</li>
       <li>Race your rival through the glowing rings on the face. Each one gives a speed kick and points. Tricks and rings fill your stoke. When it is full, press both thumbs on the wave for a boost that doubles your points.</li>
@@ -157,6 +160,7 @@ label.lab .field{letter-spacing:0;text-transform:none}
       <div class="m"><b id="finMe">0</b><span id="finMeName">You</span></div>
       <div class="v"><b id="finRv">0</b><span id="finRvName">Rival</span></div>
     </div>
+    <div class="stats" id="stats"></div>
     <p class="note" id="overNote" role="status"></p>
     <button class="btn hot" id="again" type="button">Rematch</button>
     <button class="btn ghost" id="leave" type="button">Leave heat</button>
@@ -248,14 +252,16 @@ Surfer.prototype.reset = function (d) {
   this.score = 0; this.stoke = 0; this.boostT = 0; this.combo = 1; this.comboT = 0; this.wipeT = 0; this.lastFloat = -1; this.lastClose = -1; this.snapN = 0; this.snapCd = 0;
   this.inBarrel = false; this.inTube = false; this.barrelT = 0;
 };
+// Combo, boost and the final rush multiply together, but only up to x6, so one lucky trick at the end cannot decide a heat.
+Surfer.prototype.mul = function () { return Math.min(6, this.combo * this.mult * (this.boostT > 0 ? 2 : 1)); };
 Surfer.prototype.trick = function (name, pts, ev) {
-  var got = Math.round(pts * this.combo * this.mult * (this.boostT > 0 ? 2 : 1)); this.score += got;
+  var got = Math.round(pts * this.mul()); this.score += got;
   this.stoke = Math.min(1, this.stoke + pts / 700);
   if (ev) ev({ type: 'trick', name: name, pts: got, combo: this.combo });
   this.combo = Math.min(this.combo + 1, 3); this.comboT = 4;
 };
 Surfer.prototype.pick = function (pts, stoke) {
-  var got = Math.round(pts * this.combo * this.mult * (this.boostT > 0 ? 2 : 1)); this.score += got;
+  var got = Math.round(pts * this.mul()); this.score += got;
   this.stoke = Math.min(1, this.stoke + stoke); this.v = Math.min(30, this.v + 1.5); if (this.combo > 1) this.comboT = 4; return got;
 };
 Surfer.prototype.wipe = function (why, ev) {
@@ -280,6 +286,10 @@ Surfer.prototype.step = function (dt, steer, grab, W, ev) {
   if (this.state === 1) {
     this.airT += dt; this.y = this.vy0 * this.airT - 0.5 * GA * this.airT * this.airT;
     if (grab) this.grabT += dt; else this.spin += steer * SPIN * dt;
+    if (!steer) {      // hands off: a near miss eases toward a clean landing (never all the way to a perfect one); a rotation left half done stays half done
+      var near = 180 * Math.round(this.spin / 180), off = near - this.spin, ao = Math.abs(off);
+      if (ao > 30 && ao < 66) this.spin += (off > 0 ? 1 : -1) * Math.min(ao - 30, 55 * dt);
+    }
     this.d = Math.min(DMAX, this.d + (this.v * Math.cos(this.a0) - W) * dt);
     rw = rowAt(-this.d); ftype = rw.type; fk = rw.k; fe = rw.e; fdump = rw.dump;
     if (ftype === 3 && fe > 0.5 && fk !== this.lastClose && this.y > 0.6) { this.lastClose = fk; this.trick('Over the closeout', 130, ev); }
@@ -341,23 +351,23 @@ Surfer.prototype.step = function (dt, steer, grab, W, ev) {
   var tube = ftype === 2 && fe > 0.55 && this.s > 0.36 && this.s < 0.93, pocket = this.d < 7.5 && this.s > 0.4, inB = tube || pocket;
   if (inB) {
     this.barrelT += dt; this.inTube = tube && !pocket;
-    this.score += 70 * (1 + (pocket ? (7.5 - this.d) / 7.5 : 0.5)) * this.combo * this.mult * (this.boostT > 0 ? 2 : 1) * dt; this.stoke = Math.min(1, this.stoke + 0.12 * dt);
+    this.score += 70 * (1 + (pocket ? (7.5 - this.d) / 7.5 : 0.5)) * this.mul() * dt; this.stoke = Math.min(1, this.stoke + 0.12 * dt);
   }
   if (inB !== this.inBarrel) {
     this.inBarrel = inB;
     if (inB) { this.barrelT = 0; if (ev) ev({ type: 'barrel', tube: tube && !pocket }); }
-    else { if (this.barrelT > 1) this.trick(this.inTube ? 'Tube ride' : 'Barrel ride', 40 + 70 * Math.pow(this.barrelT, 1.25), ev); this.barrelT = 0; this.inTube = false; }
+    else { if (this.barrelT > 1) this.trick(this.inTube ? 'Tube ride' : 'Barrel ride', 40 + 70 * Math.pow(Math.min(this.barrelT, 4), 1.25), ev); this.barrelT = 0; this.inTube = false; }
   }
   if (this.d <= 0.5) this.wipe('Caught by the foam', ev);
 };
 // Bot rider: zigzags for airs, sits in the barrel for a while when the foam is close, reads the sections ahead (and sometimes misreads them).
-function botInput(b, mem) {
-  var out = { steer: 0, grab: false };
+function botInput(b, mem, skill) {      // skill 0..1: how sharp the bot is (spins attempted, landings, reading sections, time between hits)
+  var out = { steer: 0, grab: false }, sk = skill === undefined ? 0.6 : skill;
   if (b.state === 1) {
     if (!mem.inAir) {
       mem.inAir = true; mem.climb = false;
-      var n = b.vy0 > 10 ? (Math.random() < 0.3 ? 2 : 1) : b.vy0 > 7.5 ? (Math.random() < 0.6 ? 1 : 0) : 0;
-      mem.target = n * 180 * (Math.random() < 0.5 ? 1 : -1); mem.slop = 10 + Math.random() * 62; mem.grabs = Math.random() < 0.25; mem.rest = 0.6 + Math.random() * 2.2;
+      var n = b.vy0 > 10 ? (Math.random() < 0.5 * sk ? 2 : 1) : b.vy0 > 7.5 ? (Math.random() < 0.25 + 0.6 * sk ? 1 : 0) : 0;
+      mem.target = n * 180 * (Math.random() < 0.5 ? 1 : -1); mem.slop = 8 + Math.random() * (30 + 60 * (1 - sk)); mem.grabs = Math.random() < 0.4 * sk; mem.rest = (0.5 + Math.random() * 2.2) * (2.7 - 2.1 * sk);
     }
     var rem = mem.target - b.spin;
     if (Math.abs(rem) > mem.slop) out.steer = rem > 0 ? 1 : -1; else out.grab = mem.grabs;
@@ -367,11 +377,11 @@ function botInput(b, mem) {
   if (b.state !== 0) return out;
   var rw = rowAt(-(b.d + 11)), ft = rw.type, fk = rw.k;
   if (!ft) { rw = rowAt(-b.d); ft = rw.type; fk = rw.k; }
-  if (ft && fk !== mem.fk) { mem.fk = fk; mem.miss = Math.random() < 0.25; mem.hold = 1 + Math.random() * 2.5; }
+  if (ft && fk !== mem.fk) { mem.fk = fk; mem.miss = Math.random() < 0.06 + 0.7 * (1 - sk); mem.hold = 1 + Math.random() * 2.5; }
   var want;
   if (ft === 3 && !mem.miss) want = clamp((0.3 - b.s) * 4, -0.9, 0.5);
   else if (ft === 2 && !mem.miss) want = clamp((0.62 - b.s) * 3, -0.6, 0.6);
-  else if (b.d < 10) want = clamp(((b.barrelT < (mem.hold || 2) ? 0.6 : 0.25) - b.s) * 3, -0.6, 0.6);
+  else if (b.d < 10) want = clamp(((sk > 0.3 && b.barrelT < (mem.hold || 2) ? 0.6 : 0.25) - b.s) * 3, -0.6, 0.6);
   else if (b.d > 50) want = clamp((0.2 - b.s) * 3, -0.8, 0.6);
   else {
     if (mem.climb && b.s > 0.999) mem.climb = false;
@@ -417,15 +427,15 @@ function show(name) {
 }
 
 // ---------- Sound (starts on the first button press) ----------
-var AC = null, noiseGain = null, muted = false;
+var AC = null, noiseGain = null, noiseBuf = null, roarLP = null, muted = false;
 function audioStart() {
   if (AC) { if (AC.state === 'suspended') AC.resume().catch(noop); return; }
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)();
     var len = AC.sampleRate * 2, buf = AC.createBuffer(1, len, AC.sampleRate), ch = buf.getChannelData(0);
     for (var i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
-    var src = AC.createBufferSource(); src.buffer = buf; src.loop = true;
-    var lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+    var src = AC.createBufferSource(); src.buffer = noiseBuf = buf; src.loop = true;
+    var lp = roarLP = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
     noiseGain = AC.createGain(); noiseGain.gain.value = 0.03;
     src.connect(lp); lp.connect(noiseGain); noiseGain.connect(AC.destination); src.start();
   } catch (e) { AC = null; }
@@ -437,6 +447,26 @@ function blip(f, dur, type) {
     o.type = type || 'triangle'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 1.6, t + dur);
     g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + dur);
+  } catch (e) {}
+}
+// A steady note (for chimes and chords) and a burst of filtered noise that sweeps in pitch (for spray, landings and wipeouts).
+function tone(f, dur, delay, gain, type) {
+  if (!AC || muted) return;
+  try {
+    var o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime + (delay || 0);
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain || 0.09, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + dur + 0.02);
+  } catch (e) {}
+}
+function burst(dur, f0, f1, gain, kind) {
+  if (!AC || muted || !noiseBuf) return;
+  try {
+    var src = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(), t = AC.currentTime;
+    src.buffer = noiseBuf; src.loop = true; f.type = kind || 'bandpass'; f.Q.value = 0.9;
+    f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(f); f.connect(g); g.connect(AC.destination); src.start(t, Math.random() * 1.5); src.stop(t + dur + 0.02);
   } catch (e) {}
 }
 $('mute').addEventListener('click', function () { muted = !muted; this.classList.toggle('off', muted); audioStart(); });
@@ -989,17 +1019,28 @@ function zoneBanner(z) { zoneEl.textContent = z.name; var sm = document.createEl
 function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
 var shake = 0, slowT = 0, rushOn = false, lastLead = 0, taken = {}, myClaims = [], lastAnn = -1, setOn = false, tubeCam = 0, lastZone = -1;
 function fmt(t) { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2); }
+var stat = null, bestScore = 0;
+try { bestScore = +localStorage.getItem('bd-best') || 0; } catch (e) {}
+function statReset() { stat = { best: '', bestPts: 0, airs: 0, barrel: 0, wipes: 0, combo: 1, rings: 0 }; }
+statReset();
 function onMyEvent(e) {
   if (e.type === 'trick') {
-    pop(e.name, '+' + e.pts + (e.combo > 1 ? '  x' + e.combo : '')); blip(e.name === 'Snap' ? 520 : 660 + e.combo * 60, 0.18);
-    if (e.name !== 'Snap' && e.name !== 'Made the section') { shake = 0.3; buzz(20); if (/360|540|720|Perfect/.test(e.name)) { slowT = 0.35; blip(990, 0.3, 'sine'); } }
-    if (e.name === 'Snap' && rival.state === 0 && Math.abs(rival.d - me.d) < 6 && phase === 'play') {
+    var snap = e.name === 'Snap', small = snap || e.name === 'Made the section', k = 1 + 0.12 * (e.combo - 1);
+    pop(e.name, '+' + e.pts + (e.combo > 1 ? '  x' + e.combo : ''));
+    if (e.pts > stat.bestPts) { stat.bestPts = e.pts; stat.best = e.name; }
+    if (e.combo + 1 > stat.combo) stat.combo = Math.min(3, e.combo + 1);
+    if (/spin|Air|air/.test(e.name)) { stat.airs++; burst(0.28, 1100, 260, 0.16); emit(pMe.x, pMe.y + 0.2, pMe.z, 16, 1.6, 4.5); }      // landing: a slap of water and a ring of spray
+    if (snap) { burst(0.22, 1700, 600, 0.1); emit(pMe.x - 0.4, pMe.y + 0.5, pMe.z, 14, 0.8, 6, -4); }                              // a snap throws a fan of spray off the top
+    tone(523 * k, 0.22, 0, 0.08, 'triangle'); if (!small) { tone(659 * k, 0.24, 0.06, 0.07, 'triangle'); tone(784 * k, 0.3, 0.12, 0.07, 'triangle'); }
+    if (!small) { shake = 0.3; buzz(20); if (/360|540|720|Perfect/.test(e.name)) { slowT = 0.35; tone(1047 * k, 0.45, 0.18, 0.07); } }
+    if (snap && rival.state === 0 && Math.abs(rival.d - me.d) < 6 && phase === 'play') {
       me.score += 100; pop('Sprayed them', '+100');
       if (role === 'bot') rival.v *= 0.6;
     }
-  } else if (e.type === 'wipe') { pop('Wipeout', e.why + '  -80', '#ffd23c'); blip(140, 0.4, 'sawtooth'); shake = 0.7; buzz(120); }
-  else if (e.type === 'boost') { pop('Boost', 'double points for 4 seconds', '#ff5a3c'); blip(300, 0.5, 'sawtooth'); shake = 0.3; buzz(40); }
-  else if (e.type === 'barrel') { pop(e.tube ? 'In the tube' : 'Barrel', e.tube ? 'hold your line to the exit' : 'drop low to get out before the foam does'); blip(400, 0.3, 'sine'); }
+  } else if (e.type === 'wipe') { stat.wipes++; pop('Wipeout', e.why + '  -80', '#ffd23c'); blip(140, 0.4, 'sawtooth'); burst(0.8, 900, 110, 0.3, 'lowpass'); shake = 0.7; buzz(120); }
+  else if (e.type === 'boost') { pop('Boost', 'double points for 4 seconds', '#ff5a3c'); blip(300, 0.5, 'sawtooth'); burst(0.6, 300, 2600, 0.1); shake = 0.3; buzz(40); }
+  else if (e.type === 'barrel') { pop(e.tube ? 'In the tube' : 'Barrel', e.tube ? 'hold your line to the exit' : 'drop low to get out before the foam does'); tone(196, 0.6, 0, 0.1); tone(294, 0.6, 0.05, 0.06); }
+  else if (e.type === 'launch') burst(0.35, 500, 2600, 0.09);
 }
 function onBotEvent(e) {
   if (e.type === 'trick' && e.name === 'Snap' && me.state === 0 && Math.abs(rival.d - me.d) < 6) { me.v *= 0.6; pop('You got sprayed', 'speed lost', '#ffd23c'); }
@@ -1008,7 +1049,7 @@ function onBotEvent(e) {
 // ---------- Heat flow ----------
 function beginCount() {
   me.reset(24); rival.reset(30); botMem = {}; lastRivalSn = rivalP ? num(rivalP.sn, 0, 1e6, 0) : 0;
-  timeLeft = HEAT; countT = 3.4; phase = 'count'; rivalGone = false; myReady = -1; WSEED = ep; lastAnn = -1; setOn = false; tubeCam = 0; lastZone = -1;
+  statReset(); timeLeft = HEAT; countT = 3.4; phase = 'count'; rivalGone = false; myReady = -1; WSEED = ep; lastAnn = -1; setOn = false; tubeCam = 0; lastZone = -1;
   taken = {}; myClaims = []; rushOn = false; lastLead = 0; me.mult = rival.mult = 1; $('clock').classList.remove('rush');
   $('meName').textContent = nick(); $('rvName').textContent = rivalName;
   $('again').disabled = false; $('again').textContent = 'Rematch';
@@ -1018,7 +1059,11 @@ function endHeat(note) {
   phase = 'over';
   $('finMeName').textContent = nick(); $('finRvName').textContent = rivalName;
   $('overNote').textContent = note || '';
-  show('over'); refreshFinal(); blip(880, 0.5, 'sine');
+  var mine = Math.round(me.score), isBest = mine > bestScore && mine > 0, rows = [['Best trick', stat.best ? stat.best + '  +' + stat.bestPts : 'None'], ['Airs landed', stat.airs], ['Time in the barrel', stat.barrel.toFixed(1) + ' s'], ['Rings', stat.rings], ['Top combo', 'x' + stat.combo], ['Wipeouts', stat.wipes], ['Personal best', isBest ? 'New: ' + mine : bestScore]];
+  if (isBest) { bestScore = mine; try { localStorage.setItem('bd-best', String(mine)); } catch (e) {} }
+  var box = $('stats'); box.textContent = '';
+  rows.forEach(function (r) { var a = document.createElement('span'), b = document.createElement('b'); a.textContent = r[0]; b.textContent = r[1]; box.appendChild(a); box.appendChild(b); });
+  show('over'); refreshFinal(); tone(523, 0.5, 0, 0.08); tone(659, 0.5, 0.12, 0.08); tone(784, 0.7, 0.24, 0.08); if (isBest) tone(1047, 0.9, 0.36, 0.08);
   if (heat && role === 'h') heat.presence({ ph: 'over', t: 0 }).catch(noop);
   publish(true);
 }
@@ -1264,14 +1309,14 @@ function stepStars(dt, now) {
     if (phase !== 'play') continue;
     if (me.state === 0 && Math.abs(d - me.d) < 2.5 && Math.abs(s - me.s) < 0.17) {
       taken[i] = 1; myClaims.push(i); var got = me.pick(gold ? 150 : 50, gold ? 0.3 : 0.1);
-      blip(gold ? 1200 : 1000, 0.12, 'sine'); if (gold) { toast('Gold ring +' + got, '#ffd23c'); buzz(15); }
-      emit(m.position.x, m.position.y, m.position.z, 8, 1, 4);
+      stat.rings++; tone(1319, 0.14, 0, 0.07); tone(1760, 0.2, 0.07, 0.07); if (gold) { tone(2093, 0.3, 0.14, 0.07); toast('Gold ring +' + got, '#ffd23c'); buzz(15); }
+      emit(m.position.x, m.position.y, m.position.z, gold ? 22 : 12, 1.2, 5);
     } else if (role === 'bot' && rival.state === 0 && Math.abs(d - rival.d) < 2.5 && Math.abs(s - rival.s) < 0.17) { taken[i] = 1; rival.pick(gold ? 150 : 50, gold ? 0.3 : 0.1); }
   }
 }
 
 // ---------- Main loop ----------
-var TEST = null, last = performance.now(), camPos = new THREE.Vector3(8, 6, 0), camLook = new THREE.Vector3(), tmp = new THREE.Vector3(), pMe = new THREE.Vector3(), pRv = new THREE.Vector3(), lastCount = 0, menuT = 0;
+var TEST = null, camRoll = 0, last = performance.now(), camPos = new THREE.Vector3(8, 6, 0), camLook = new THREE.Vector3(), tmp = new THREE.Vector3(), pMe = new THREE.Vector3(), pRv = new THREE.Vector3(), lastCount = 0, menuT = 0;
 function remoteRival(dt) {
   var r = rivalP; if (!r) return;
   var k = Math.min(1, dt * 12);
@@ -1309,6 +1354,7 @@ function tick(now) {
     if (slowT > 0) slowT -= dt;
     if (!rushOn && timeLeft <= 15) { rushOn = true; me.mult = rival.mult = 2; $('clock').classList.add('rush'); toast('Final rush: double points', '#ff5a3c'); blip(700, 0.4, 'square'); }
     me.step(dt * (slowT > 0 ? 0.45 : 1), steer, grab, W, onMyEvent);
+    if (me.inBarrel) stat.barrel += dt;
     var look = rowAt(-(me.d + 32)), lkT = look.type, lkK = look.k, setNow = setAt(me.d + 40 + WPH) > 0.05;      // call out what is coming down the line
     if (lkT >= 2 && lkK !== lastAnn) { lastAnn = lkK; toast(lkT === 2 ? 'Barrel section: ride inside it' : 'Closeout: stay low or jump it', lkT === 2 ? '' : '#ffd23c'); if (lkT === 3) blip(260, 0.25, 'square'); }
     else if (setNow && !setOn) { toast('Set wave: bigger airs', '#ff5a3c'); blip(180, 0.6, 'sine'); }
@@ -1316,7 +1362,7 @@ function tick(now) {
     var zi = Math.floor((me.d + WPH) / ZLEN) % 4; if (zi !== lastZone) { lastZone = zi; zoneBanner(ZONES[zi]); blip(330, 0.5, 'sine'); }      // a new spot on the coast
     var lead = Math.sign(Math.round(me.score) - Math.round(rival.score));
     if (lead !== 0 && lead !== lastLead) { if (lastLead !== 0 || HEAT - timeLeft > 5) toast(lead > 0 ? 'You take the lead' : rivalName + ' takes the lead', lead > 0 ? '#ff5a3c' : '#ffd23c'); lastLead = lead; }
-    if (role === 'bot') { var bi = botInput(rival, botMem); rival.step(dt, bi.steer, bi.grab, W, onBotEvent); }
+    if (role === 'bot') { var bi = botInput(rival, botMem, clamp(0.45 + (me.score - rival.score) / 2500, 0.05, 1)); rival.step(dt, bi.steer, bi.grab, W, onBotEvent); }      // the bot sharpens up when you lead and eases off when you trail
     else remoteRival(dt);
     timeLeft -= dt;
     if (timeLeft <= 0 && role !== 'g') endHeat();
@@ -1361,8 +1407,8 @@ function tick(now) {
   } else {
     // chase camera: low and out on the flat side so the face and lip tower over the surfer; inside a barrel it tucks in behind and looks out of the tube
     var portrait = camera.aspect < 1;
-    var over = me.state === 0 ? sstep((rowAt(-me.d).c - 0.4) / 0.35) : 0;      // a lip is thrown overhead: get the camera in under it, or the curtain hides the surfer
-    tubeCam += (Math.max(me.inBarrel && me.state === 0 ? 1 : 0, over) - tubeCam) * Math.min(1, dt * 3.5);
+    var over = me.state === 0 ? sstep((Math.max(rowAt(-me.d).c, rowAt(-(me.d + 8)).c) - 0.4) / 0.35) : 0;      // a lip is thrown overhead: get the camera in under it, or the curtain hides the surfer
+    tubeCam += (Math.max(me.inBarrel && me.state === 0 ? 1 : 0, over) - tubeCam) * Math.min(1, dt * 5);
     var cx = (portrait ? 4.2 : 5.4) * (1 - tubeCam) + 0.5 * tubeCam, cy = (2.3 + me.y * 0.15) * (1 - tubeCam) + 1.2 * tubeCam, cz = (portrait ? 9.5 : 8.5) * (1 - tubeCam) + clamp(me.d - 1.5, 2.6, 6.2) * tubeCam;      // never back into the white water
     tmp.set(pMe.x + cx, pMe.y + cy, pMe.z + cz);
     camLook.lerp(P.set(pMe.x - 3.2 + 4.2 * tubeCam, pMe.y + 2.3 - 1.2 * tubeCam, pMe.z - 12), Math.min(1, dt * 6));
@@ -1371,6 +1417,7 @@ function tick(now) {
   if (TEST && TEST.cam) { camera.position.set(pMe.x + TEST.cam[0], pMe.y + TEST.cam[1], pMe.z + TEST.cam[2]); camLook.set(pMe.x + TEST.cam[3], pMe.y + TEST.cam[4], pMe.z + TEST.cam[5]); }
   if (shake > 0) { shake = Math.max(0, shake - dt * 1.6); camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; }
   camera.lookAt(camLook);
+  camRoll += ((phase === 'play' && me.state === 0 ? -me.a * 0.07 : 0) - camRoll) * Math.min(1, dt * 4); camera.rotateZ(camRoll);      // the horizon leans a little with every turn
   var fovT = (camera.aspect < 1 ? 74 : 58) + (phase === 'play' ? clamp((me.v - 12) * 0.9, 0, 12) + (me.boostT > 0 ? 6 : 0) : 0);
   camera.fov += (fovT - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix();
   waterU.uCam.value.copy(camera.position);
@@ -1389,7 +1436,10 @@ function tick(now) {
     if (hk !== hudC.flags) { hudC.flags = hk; $('stoke').classList.toggle('full', !!(hk & 1)); $('hint').classList.toggle('off', !!(hk & 2)); $('combo').hidden = !(hk & 4); }
     if (me.combo > 1) hudSet('combo', 'x' + me.combo + ' combo');
   }
-  if (noiseGain) noiseGain.gain.value = muted ? 0 : (phase === 'play' ? 0.04 + me.v / 27 * 0.09 + (me.inBarrel ? 0.07 : 0) : 0.025);
+  if (noiseGain) {      // the wave's roar: louder with speed and near the break, deep and muffled inside a barrel
+    noiseGain.gain.value = muted ? 0 : (phase === 'play' ? 0.04 + me.v / 27 * 0.08 + (1 - clamp(me.d / 30, 0, 1)) * 0.05 + (me.inBarrel ? 0.09 : 0) : 0.025);
+    roarLP.frequency.setTargetAtTime(phase === 'play' && me.inBarrel ? 340 : 700 + me.v * 22, AC.currentTime, 0.25);
+  }
 }
 requestAnimationFrame(frame);
 // Test hook (only with #test in the address): step the game without waiting for real time.
