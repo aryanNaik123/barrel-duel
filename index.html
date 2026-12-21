@@ -574,6 +574,7 @@ Trail.prototype.update = function (sf, dt) {
   this.t -= dt;
   if (this.t <= 0) {
     this.t = 0.04;
+    if (this.pts[0] && Math.abs(-sf.d - flow - this.pts[0].zw) > 4) this.pts.length = 0;   // the surfer was moved (new heat, respawn): start a fresh wake
     this.pts.unshift({ s: clamp(sf.s, 0, 1), zw: -sf.d - flow, k: sf.state === 0 ? clamp(sf.v / 18, 0.5, 1.2) * (1 + 0.5 * Math.abs(sf.a)) : 0 });
     if (this.pts.length > this.n) this.pts.pop();
   }
@@ -982,8 +983,8 @@ function remoteRival(dt) {
   if (sn > lastRivalSn && phase === 'play' && me.state === 0 && Math.abs(rival.d - me.d) < 6) { me.v *= 0.6; pop('You got sprayed', 'speed lost', '#ffd23c'); }
   lastRivalSn = sn;
 }
-function frame(now) {
-  requestAnimationFrame(frame);
+function frame(now) { requestAnimationFrame(frame); tick(now); }
+function tick(now) {
   var dt = Math.min(0.05, (now - last) / 1000); last = now; if (dt <= 0) return;
   var steer = ((input.left || input.kl) ? 1 : 0) - ((input.right || input.kr) ? 1 : 0);
   var grab = (input.left && input.right) || (input.kl && input.kr) || input.kg;
@@ -996,7 +997,7 @@ function frame(now) {
   } else if (phase === 'count') {
     me.cruise(dt); rival.cruise(dt); if (role !== 'bot') remoteRival(dt);
     countT -= dt; var c = Math.ceil(countT);
-    $('count').hidden = false; $('count').textContent = c > 0 ? c : 'GO';
+    $('count').hidden = false; $('count').textContent = c > 0 ? Math.min(3, c) : 'GO';
     if (c !== lastCount) { lastCount = c; blip(c > 0 ? 440 : 880, 0.15, 'square'); }
     if (countT <= -0.4) { phase = 'play'; $('count').hidden = true; if (role === 'h') heat && heat.presence({ ph: 'play' }).catch(noop); }
     else if (countT <= 0) { me.step(dt, steer, grab, W, onMyEvent); }
@@ -1038,8 +1039,10 @@ function frame(now) {
   stepParticles(dt);
 
   if (phase === 'menu' || phase === 'wait') {
-    menuT += dt; tmp.set(pMe.x + 7 + Math.sin(menuT * 0.3) * 2, pMe.y + 5.5, pMe.z + 12);
-    camLook.lerp(P.set((pMe.x + pRv.x) / 2 - 2, (pMe.y + pRv.y) / 2 + 3.5, Math.min(pMe.z, pRv.z) - 6), Math.min(1, dt * 2));
+    // menu: stand out on the shoulder and look back down the line at the surfers and the breaking curl
+    menuT += dt; var mz = Math.min(pMe.z, pRv.z, -30);
+    tmp.set(17 + Math.sin(menuT * 0.25) * 2, 3.4, mz - 16);
+    camLook.lerp(P.set(3, 3.2, mz + 10), Math.min(1, dt * 2));
   } else {
     var portrait = camera.aspect < 1;
     tmp.set(pMe.x + (portrait ? 3.4 : 4.6), pMe.y + 3.1 + me.y * 0.15, pMe.z + (portrait ? 10.5 : 9));
@@ -1066,6 +1069,9 @@ function frame(now) {
   if (noiseGain) noiseGain.gain.value = muted ? 0 : (phase === 'play' ? 0.04 + me.v / 27 * 0.09 : 0.025);
 }
 requestAnimationFrame(frame);
+// Test hook (only with #test in the address): step the game without waiting for real time.
+if (location.hash === '#test') window.__bd = { me: me, rival: rival, input: input,
+  run: function (n, step) { for (var i = 0; i < (n || 1); i++) tick(last + (step || 1 / 60) * 1000); return { phase: phase, t: +timeLeft.toFixed(1), score: Math.round(me.score), rv: Math.round(rival.score), d: +me.d.toFixed(1), s: +me.s.toFixed(2), v: +me.v.toFixed(1), st: me.state, y: +me.y.toFixed(1) }; } };
 })();
 </script>
 </body>
