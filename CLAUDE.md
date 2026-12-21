@@ -12,6 +12,8 @@
 - The wave also moves on its own: a peak that wanders along the crest and a slow breathing (`sectAt`), pulses of feathering lip (`rowAt`), and a break that surges and backs off (`surgeAt`, added to `W` inside `Surfer.step`). All are functions of `WPH`, so both phones agree.
 - Landmarks (`buildWorld`): boats, buoys, rocks, a pier, sea stacks, a lighthouse. Each has a fixed `p` and loops every 1000 m; `stepWorld()` places it at `z = -(p - WPH)`, so it slides past as the wave travels. They are scenery only, with no collisions. Keep them at x > FACE + 5 or x < -50 so they stay off the wave.
 - Water is one `ShaderMaterial` (`WATER_FS`) shared by the wave mesh and the flat sea. The wave mesh (positions, foam, thin-water glow, normals) is rebuilt every frame in `updateWave()`. The open sea is a grid that rolls in the vertex shader (`uSea`), fading to flat and level with the wave's outer edge at x = FACE; keep it that way or a seam shows in the ripples.
+- All shader noise (ripples, foam, clouds, wake) comes from one generated 256 px repeating texture, `noiseTex` (R and G: two noises, B and A: the slope of R for ripple normals). Do not go back to computing noise per pixel; it was the main drawing cost.
+- Drawing cost is almost all pixels, not game logic (about 0.7 ms a frame). Things that keep it down: the sky is drawn last at the far plane so hidden sky is never shaded; the wave draws before the sea; the sea uses the shader's short `SEA` path; landmarks out of view are hidden; the HUD only writes to the page when a value changes; the pixel ratio starts at 1.5 at most and steps down to 0.7 when frames run under about 50 a second.
 - Surfers are jointed figures posed every frame in `poseRig()` (crouch, lean, shoulder twist, hand targets; knees and elbows come from the two-bone solver `ik`). `place()` picks the pose from the surfer's state.
 
 ## Online play
@@ -36,5 +38,5 @@ Headless check of the logic: extract the first script and loop `botInput` + `Sur
 - None of the wave or scoring changes have been played by a person yet; the numbers come from bot heats. Likely to need tuning: how often closeouts come, how fast the foam closes in on a barrel, and whether the bot (about 10,000 a heat) is beatable by a new player.
 - The chase camera moves in under any lip thrown over the surfer (`tubeCam`), because from outside the curtain hides them. Keep that if the lip shape changes.
 - The barrel camera next to the foam sits close behind the surfer because the white water fills the space behind; it may feel cramped.
-- Performance on older phones is unknown. The renderer drops its pixel ratio when frames run slow, but there is no reduced mesh or particle count.
+- Performance has only been measured on a software renderer (about 40% more frames a second than before the noise texture and draw-order changes). Real phones are untested.
 - Online play is still not tested between two real devices.

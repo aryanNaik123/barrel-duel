@@ -444,39 +444,60 @@ $('mute').addEventListener('click', function () { muted = !muted; this.classList
 // ---------- Scene ----------
 var stage = $('stage');
 var renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-var pxr = Math.min(window.devicePixelRatio || 1, 1.75), slowN = 0, fastN = 0;
+var pxr = Math.min(window.devicePixelRatio || 1, 1.5), slowN = 0, fastN = 0;
 renderer.setPixelRatio(pxr);
 stage.appendChild(renderer.domElement);
 var scene = new THREE.Scene();
 var camera = new THREE.PerspectiveCamera(70, 1, 0.3, 900);
 scene.fog = new THREE.Fog(0xf3e4cc, 60, 300);
 var skyTime = { value: 0 }, skyDay = { value: 0 }, fogCol = new THREE.Color(0xf3e4cc);
+// One small repeating noise texture feeds every shader (ripples, foam, clouds, wake). Looking it up is far cheaper on a phone than computing noise per pixel,
+// and its mipmaps keep the distant sea from shimmering. R: soft noise. G: a second, independent noise. B, A: the slope of R across and down (for ripple normals).
+var noiseTex = (function () {
+  var N = 256, seed = 12345, a = new Float32Array(N * N), b = new Float32Array(N * N), d = new Uint8Array(N * N * 4), x, y;
+  function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+  function fill(out) {
+    for (var o = 0, amp = 0.5, P = 4; o < 5; o++, amp *= 0.5, P *= 2) {
+      var r = new Float32Array(P * P), i; for (i = 0; i < P * P; i++) r[i] = rnd();
+      for (y = 0; y < N; y++) for (x = 0; x < N; x++) {
+        var fx = x / N * P, fy = y / N * P, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0, x1 = (x0 + 1) % P, y1 = (y0 + 1) % P;
+        tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+        out[y * N + x] += amp * ((r[y0 * P + x0] * (1 - tx) + r[y0 * P + x1] * tx) * (1 - ty) + (r[y1 * P + x0] * (1 - tx) + r[y1 * P + x1] * tx) * ty);
+      }
+    }
+  }
+  fill(a); fill(b);
+  for (y = 0; y < N; y++) for (x = 0; x < N; x++) {
+    var k = (y * N + x) * 4, xp = (x + 1) % N, xm = (x + N - 1) % N, yp = (y + 1) % N, ym = (y + N - 1) % N;
+    d[k] = a[y * N + x] * 255; d[k + 1] = b[y * N + x] * 255;
+    d[k + 2] = clamp((a[y * N + xp] - a[y * N + xm]) * 4 + 0.5, 0, 1) * 255; d[k + 3] = clamp((a[yp * N + x] - a[ym * N + x]) * 4 + 0.5, 0, 1) * 255;
+  }
+  var t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+})();
 (function sky() {
-  var vs = 'varying vec3 vDir; void main(){ vDir=position; gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.0); }';
+  var vs = 'varying vec3 vDir; void main(){ vDir=position; gl_Position=(projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.0)).xyww; }';      // z = w: at the far plane, so it is only shaded where nothing else was drawn
   var fs = [
-    'uniform vec3 uSun,uHor; uniform float uTime,uDay; varying vec3 vDir;',
-    'float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }',
-    'float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);',
-    '  return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y); }',
-    'float fbm(vec2 p){ float a=0.5,s=0.0; for(int i=0;i<4;i++){ s+=a*noise(p); p=p*2.03+vec2(17.0,9.0); a*=0.5; } return s; }',
+    'uniform vec3 uSun,uHor; uniform float uTime,uDay; uniform sampler2D uNoise; varying vec3 vDir;',
     'void main(){ vec3 d=normalize(vDir); float h=max(d.y,0.0);',
     '  vec3 col=mix(uHor,mix(vec3(0.640,0.835,0.880),vec3(0.560,0.800,0.940),uDay),smoothstep(0.0,0.16,h));',
     '  col=mix(col,mix(vec3(0.230,0.520,0.760),vec3(0.140,0.430,0.820),uDay),smoothstep(0.10,0.80,h));',
     '  float sd=max(dot(d,uSun),0.0);',
-    '  col+=vec3(1.0,0.86,0.62)*(pow(sd,10.0)*0.10+pow(sd,90.0)*0.22)*(1.0-0.45*uDay);',
+    '  col+=vec3(1.0,0.86,0.62)*(pow(sd,10.0)*0.10+pow(sd,90.0)*0.22+pow(sd,700.0)*0.5)*(1.0-0.45*uDay);',
     '  col=mix(col,vec3(1.0,0.98,0.92),smoothstep(0.9990,0.9996,sd));',
     '  vec2 cp=d.xz/(d.y+0.12)*vec2(0.55,1.1)+vec2(uTime*0.004,0.0);',      // long flat cloud bands low in the sky, lit warm near the sun
-    '  float cl=smoothstep(0.50,0.78,fbm(cp))*smoothstep(0.015,0.10,d.y)*(1.0-smoothstep(0.30,0.62,d.y));',
-    '  col=mix(col,mix(vec3(0.93,0.90,0.90),vec3(1.0,0.90,0.74),pow(sd,3.0)),cl*0.78);',
+    '  float cn=texture2D(uNoise,cp*0.07).r*0.78+texture2D(uNoise,cp*0.23+0.4).g*0.3;',
+    '  float cl=smoothstep(0.50,0.78,cn)*smoothstep(0.015,0.10,d.y)*(1.0-smoothstep(0.30,0.62,d.y));',
+    '  col=mix(col,mix(vec3(0.93,0.90,0.90),vec3(1.0,0.90,0.74),pow(sd,3.0))*(0.9+0.2*cn),cl*0.8);',
     '  gl_FragColor=vec4(col,1.0); }'
   ].join('\n');
   var dome = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), new THREE.ShaderMaterial({
-    uniforms: { uSun: { value: new THREE.Vector3(-130, 62, -620).normalize() }, uTime: skyTime, uDay: skyDay, uHor: { value: fogCol } }, vertexShader: vs, fragmentShader: fs,
-    side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false }));
-  dome.frustumCulled = false; dome.renderOrder = -10; scene.add(dome);
+    uniforms: { uSun: { value: new THREE.Vector3(-130, 62, -620).normalize() }, uTime: skyTime, uDay: skyDay, uHor: { value: fogCol }, uNoise: { value: noiseTex } }, vertexShader: vs, fragmentShader: fs,
+    side: THREE.BackSide, depthWrite: false, depthTest: true, depthFunc: THREE.LessEqualDepth, fog: false }));
+  dome.frustumCulled = false; dome.renderOrder = 10; scene.add(dome);
 })();
 scene.add(new THREE.HemisphereLight(0xdff7f0, 0x0a5563, 0.85));
 var sunLight = new THREE.DirectionalLight(0xfff0cc, 0.9); sunLight.position.set(-60, 70, -160); scene.add(sunLight);
+var fillLight = new THREE.DirectionalLight(0xbfe6ff, 0.42); fillLight.position.set(70, 40, 130); scene.add(fillLight);      // sky light from behind the camera, so the surfers are not silhouettes against the sun
 // Far scenery: two hazy headlands beyond the wave and a few gulls. Plain colours, no fog, so they sit in the dawn haze.
 (function scenery() {
   function ridge(x0, x1, hgt, seed, col, z) {
@@ -539,7 +560,7 @@ var world = [], LOOP = ZLEN * 4;
 function stepWorld(t) {
   for (var i = 0; i < world.length; i++) {
     var g = world[i], u = g.userData, dd = ((u.p - WPH + 220) % LOOP + LOOP) % LOOP - 220;
-    g.position.z = -dd; g.visible = dd < 420;
+    g.position.z = -dd; g.visible = dd < 330 && dd > -40;      // past the haze or behind the camera: skip it
     if (u.bob) { g.position.y = Math.sin(t * 1.3 + u.ph) * u.bob; g.rotation.z = Math.sin(t * 1.1 + u.ph) * 0.06; g.rotation.x = Math.sin(t * 0.9 + u.ph) * 0.04; }
   }
 }
@@ -576,13 +597,13 @@ var waterU = {
   uTime: { value: 0 }, uFlow: { value: 0 }, uSea: { value: 0 }, uCam: { value: new THREE.Vector3() }, uSunDir: { value: sunDir },
   uDeep: { value: new THREE.Color(0x06404d) }, uShallow: { value: new THREE.Color(0x27c2ad) },
   uSky: { value: new THREE.Color(0x4d9fca) }, uHorizon: { value: new THREE.Color(0xf7e6cb) }, uFog: { value: fogCol },
-  uFogNear: { value: 70 }, uFogFar: { value: 320 }
+  uFogNear: { value: 70 }, uFogFar: { value: 320 }, uNoise: { value: noiseTex }
 };
 // The open sea rolls: swell in front of the wave and the following waves behind it, both fading to flat where they meet the wave mesh.
 var WATER_VS = [
-  'uniform float uSea,uTime; attribute float aFoam; attribute float aThin;',
-  'varying vec3 vW; varying vec3 vN; varying float vFoam; varying float vThin;',
-  'void main(){ vec3 p=position; vec3 n=normal;',
+  'uniform float uSea,uTime; attribute float aFoam; attribute float aThin; attribute float aShade;',
+  'varying vec3 vW; varying vec3 vN; varying float vFoam; varying float vThin; varying float vShade;',
+  'void main(){ vec3 p=position; vec3 n=normal; vShade=aShade;',
   '  if(uSea>0.5){',
   '    float fr=smoothstep(' + FACE.toFixed(1) + ',' + (FACE + 26).toFixed(1) + ',p.x), bk=1.0-smoothstep(-50.0,-16.0,p.x);',
   '    float a1=p.x*0.045+p.z*0.012-uTime*0.55, a2=p.z*0.05-p.x*0.02+uTime*0.7, a3=p.x*0.085-uTime*0.6, amp=0.36*fr+0.25*bk;',
@@ -591,55 +612,60 @@ var WATER_VS = [
   '  }',
   '  vW=p; vN=n; vFoam=aFoam; vThin=aThin; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.0); }'
 ].join('\n');
-// Fresnel sky reflection, sun glitter, light glowing through the thin top of the wave, moving ripples and noise-driven foam.
+// Fresnel sky reflection, sun glitter, light glowing through the thin top of the wave, moving ripples and foam. All the noise comes from uNoise.
 var WATER_FS = [
-  'uniform float uTime,uFlow,uSea,uFogNear,uFogFar; uniform vec3 uCam,uSunDir,uDeep,uShallow,uSky,uHorizon,uFog;',
-  'varying vec3 vW; varying vec3 vN; varying float vFoam; varying float vThin;',
-  'float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }',
-  'float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);',
-  '  return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y); }',
-  'float fbm(vec2 p){ float a=0.5,s=0.0; for(int i=0;i<3;i++){ s+=a*noise(p); p=p*2.03+vec2(17.0,9.0); a*=0.5; } return s; }',
+  'uniform float uTime,uFlow,uSea,uFogNear,uFogFar; uniform vec3 uCam,uSunDir,uDeep,uShallow,uSky,uHorizon,uFog; uniform sampler2D uNoise;',
+  'varying vec3 vW; varying vec3 vN; varying float vFoam; varying float vThin; varying float vShade;',
   'void main(){',
   '  vec2 q=vec2(vW.x-vW.y*0.8, vW.z-uFlow);',                       // coordinates that travel with the water, stretched up the face
-  '  vec2 rp=q*0.5+vec2(uTime*0.12,uTime*0.07); float e=0.3;',
-  '  float h0=fbm(rp), hx=fbm(rp+vec2(e,0.0)), hz=fbm(rp+vec2(0.0,e));',
-  '  vec3 N=normalize(vN); vec3 n=normalize(N+vec3((h0-hx)*1.5,0.0,(h0-hz)*1.5));',
+  '  vec4 t1=texture2D(uNoise,q*0.1+vec2(uTime*0.012,uTime*0.007));',    // two ripple layers of different size sliding across each other
+  '  vec4 t2=texture2D(uNoise,q.yx*0.037+vec2(-uTime*0.006,uTime*0.004));',
+  '  vec2 g=(t1.ba-0.5)+(t2.ab-0.5)*0.9; float h0=t1.r;',
+  '  vec3 N=normalize(vN); vec3 n=normalize(N+vec3(g.x,0.0,g.y)*1.9);',
   '  if(!gl_FrontFacing){ n=-n; N=-N; }',
   '  vec3 V=normalize(uCam-vW); float ndv=clamp(dot(n,V),0.0,1.0);',
   '  float fres=0.02+0.98*pow(1.0-ndv,5.0);',
   '  vec3 R=reflect(-V,n); R.y=abs(R.y);',
   '  vec3 sky=mix(uHorizon,uSky,clamp(R.y*1.6,0.0,1.0));',
   '  float sd=max(dot(R,uSunDir),0.0); float spec=pow(sd,260.0)*2.6+pow(sd,28.0)*0.22;',
+  '  spec+=pow(sd,18.0)*smoothstep(0.56,0.76,t1.g*0.6+t2.g*0.5)*0.9;',      // glitter: patches of sun that twinkle along the sun road
   '  float back=pow(clamp(dot(V,-uSunDir)*0.5+0.5,0.0,1.0),2.0);',   // looking toward the sun through the wave
   '  vec3 body=mix(uDeep,uShallow,clamp(vThin*(0.5+0.65*back),0.0,1.0));',
   '  body+=vec3(0.30,0.52,0.30)*pow(vThin,3.0)*back*0.7;',
   '  body*=0.72+0.34*clamp(dot(n,uSunDir)*0.5+0.5,0.0,1.0)+0.1*h0;',
+  '#ifdef SEA',                                                        // the open sea fills most of the screen, so it takes the short path: foam only in the wash behind the break
+  '  float fa=smoothstep(0.0,6.0,vW.z)*(1.0-smoothstep(30.0,150.0,vW.z))*smoothstep(-16.0,-5.0,vW.x)*(1.0-smoothstep(12.0,24.0,vW.x))*0.62;',
+  '#else',
   '  float steep=clamp(1.0-abs(N.y),0.0,1.0);',                         // on the steep face the water is drawn up in long streaks toward the lip
-  '  float streak=noise(vec2(q.y*2.3,q.x*0.16))*0.6+noise(vec2(q.y*5.1+3.0,q.x*0.3))*0.4;',
-  '  body*=1.0+(streak-0.5)*0.42*steep*(1.0-uSea);',
+  '  body*=1.0+(texture2D(uNoise,vec2(q.y*0.3,q.x*0.021)).g-0.47)*0.5*steep;',
+  '  body*=1.0-0.5*vShade; fres*=1.0-0.6*vShade; spec*=1.0-vShade;',  // under a thrown lip the face is in shade: the tube reads as hollow
+  '  float fa=vFoam;',
+  '#endif',
   '  vec3 col=mix(body,sky,fres*0.8)+vec3(1.0,0.95,0.82)*spec;',
-  '  float wash=uSea*smoothstep(0.0,6.0,vW.z)*(1.0-smoothstep(30.0,150.0,vW.z))*smoothstep(-16.0,-5.0,vW.x)*(1.0-smoothstep(12.0,24.0,vW.x))*0.62;',
-  '  float fa=clamp(vFoam+wash,0.0,1.0);',
-  '  float fn=fbm(q*vec2(0.9,0.33)+vec2(0.0,uTime*0.05))*0.75+noise(q*3.1)*0.25;',
-  '  float foam=smoothstep(1.0-fa*1.25,1.22-fa*1.25,fn+fa*0.35);',
-  '  float lace=smoothstep(0.56,0.66,fbm(q*vec2(1.5,0.2)+3.0))*vThin*(1.0-vThin*0.4)*0.3;',
-  '  foam=clamp(foam+lace,0.0,1.0);',
-  '  float bub=fbm(q*1.7+vec2(uTime*0.25,0.0)); float cell=noise(q*6.0+bub*2.0);',
-  '  vec3 foamCol=mix(vec3(0.74,0.88,0.88),vec3(0.97,1.0,0.98),clamp(0.25+bub*0.9+cell*0.25,0.0,1.0))*(0.78+0.22*clamp(dot(n,uSunDir)*0.5+0.5,0.0,1.0));',
-  '  col=mix(col,foamCol,foam*(0.86+0.14*cell));',
+  '  if(fa>0.002||vThin>0.02){',                                        // foam fades to nothing at the edge of this test, so no seam shows there
+  '    float fn=texture2D(uNoise,q*vec2(0.12,0.045)+vec2(0.0,uTime*0.006)).g*0.8+h0*0.22;',
+  '    float foam=smoothstep(1.0-fa*1.25,1.22-fa*1.25,fn+fa*0.35);',
+  '    float lace=smoothstep(0.56,0.66,texture2D(uNoise,q*vec2(0.2,0.027)+0.3).g)*vThin*(1.0-vThin*0.4)*0.3;',
+  '    foam=clamp(foam+lace,0.0,1.0);',
+  '    float bub=t2.r*0.6+h0*0.5, cell=t1.g;',
+  '    vec3 foamCol=mix(vec3(0.70,0.86,0.87),vec3(0.98,1.0,0.99),clamp(0.2+bub*0.9+cell*0.3,0.0,1.0))*(0.78+0.22*clamp(dot(n,uSunDir)*0.5+0.5,0.0,1.0))*(1.0-0.3*vShade);',
+  '    col=mix(col,foamCol,foam*(0.86+0.14*cell));',
+  '  }',
+  '  col=clamp(col,0.0,1.0); col=mix(col,col*col*(3.0-2.0*col),0.22);',  // a little more contrast
   '  col=mix(col,uFog,smoothstep(uFogNear,uFogFar,length(uCam-vW)));',
   '  gl_FragColor=vec4(col,1.0);',
   '}'
 ].join('\n');
 var waterMat = new THREE.ShaderMaterial({ uniforms: waterU, vertexShader: WATER_VS, fragmentShader: WATER_FS, side: THREE.DoubleSide });
 var seaU = {}; for (var uk in waterU) seaU[uk] = waterU[uk]; seaU.uSea = { value: 1 };
-var seaMat = new THREE.ShaderMaterial({ uniforms: seaU, vertexShader: WATER_VS, fragmentShader: WATER_FS });
+var seaMat = new THREE.ShaderMaterial({ uniforms: seaU, vertexShader: WATER_VS, fragmentShader: WATER_FS, defines: { SEA: 1 } });
 
 var waveGeo, WNU = 60, WFACE = 28, wzs = [], wus = [], wLump;      // strips: 28 up the face, 14 under the lip, 10 over it, 8 down the back
 (function buildWave() {
   var z = 16; while (z > -330) { wzs.push(z); z -= z > -45 ? 1 : 1 + (-45 - z) * 0.05; }
   for (var wi = 0; wi <= WNU; wi++) wus.push(wi <= 28 ? 0.7 * wi / 28 : wi <= 42 ? 0.7 + 0.15 * (wi - 28) / 14 : wi <= 52 ? 0.85 + 0.1 * (wi - 42) / 10 : 0.95 + 0.05 * (wi - 52) / 8);
   var R = WNU + 1, n = wzs.length * R, pos = new Float32Array(n * 3), foam = new Float32Array(n), thin = new Float32Array(n), idx = [];
+  var shade = new Float32Array(n);
   wLump = new Float32Array(n);
   for (var j = 0; j < wzs.length; j++) for (var i = 0; i < R; i++) {
     var v = j * R + i, u = wus[i], zz = wzs[j];
@@ -654,8 +680,9 @@ var waveGeo, WNU = 60, WFACE = 28, wzs = [], wus = [], wLump;      // strips: 28
   g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
   g.setAttribute('aFoam', new THREE.BufferAttribute(foam, 1));
   g.setAttribute('aThin', new THREE.BufferAttribute(thin, 1));
+  g.setAttribute('aShade', new THREE.BufferAttribute(shade, 1));
   g.setIndex(idx);
-  var wave = new THREE.Mesh(g, waterMat); wave.frustumCulled = false; scene.add(wave);
+  var wave = new THREE.Mesh(g, waterMat); wave.frustumCulled = false; wave.renderOrder = -2; scene.add(wave);      // nearest first, so hidden pixels of the sea and sky are never shaded
   // Open sea: a grid (so it can roll), level with the outer edge of the wave from there out (any height difference shows as a seam in the ripples), a touch lower under and behind the wave.
   var xs = [-900, -600, -400, -280, -200, -150, -110, -80, -60, -46, -34, -24, -16, FACE - 0.01, FACE], zs = [200, 150, 110, 80, 62], lo = -0.12, sp = [], si = [], x, zq;
   for (x = FACE + 2; x < 900; x += 2 + (x - FACE) * 0.16) xs.push(x); xs.push(900);
@@ -663,16 +690,16 @@ var waveGeo, WNU = 60, WFACE = 28, wzs = [], wus = [], wLump;      // strips: 28
   for (j = 0; j < zs.length; j++) for (i = 0; i < xs.length; i++) sp.push(xs[i], xs[i] < FACE ? lo : 0, zs[j]);
   for (j = 0; j < zs.length - 1; j++) for (i = 0; i < xs.length - 1; i++) { var s0 = j * xs.length + i, s1 = s0 + 1, s2 = s0 + xs.length, s3 = s2 + 1; si.push(s0, s1, s2, s2, s1, s3); }
   var pg = new THREE.BufferGeometry(), sn = sp.length / 3, zero = new Float32Array(sn);
-  pg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3)); pg.setAttribute('aFoam', new THREE.BufferAttribute(zero, 1)); pg.setAttribute('aThin', new THREE.BufferAttribute(zero, 1));
+  pg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3)); pg.setAttribute('aFoam', new THREE.BufferAttribute(zero, 1)); pg.setAttribute('aThin', new THREE.BufferAttribute(zero, 1)); pg.setAttribute('aShade', new THREE.BufferAttribute(zero, 1));
   pg.setIndex(si); pg.computeVertexNormals();
-  var sea = new THREE.Mesh(pg, seaMat); sea.frustumCulled = false; scene.add(sea);
+  var sea = new THREE.Mesh(pg, seaMat); sea.frustumCulled = false; sea.renderOrder = -1; scene.add(sea);
 })();
 var _wo = { x: 0, y: 0 };
 function updateWave(now) {      // follow the moving sections: heights, thrown lips, foam and normals
-  var pos = waveGeo.attributes.position.array, nor = waveGeo.attributes.normal.array, fo = waveGeo.attributes.aFoam.array, th = waveGeo.attributes.aThin.array, R = WNU + 1, J = wzs.length, v = 0, i, j;
+  var pos = waveGeo.attributes.position.array, nor = waveGeo.attributes.normal.array, fo = waveGeo.attributes.aFoam.array, th = waveGeo.attributes.aThin.array, shd = waveGeo.attributes.aShade.array, R = WNU + 1, J = wzs.length, v = 0, i, j;
   for (j = 0; j < J; j++) {
     var zz = wzs[j], rw = rowAt(zz), type = rw.type, e = rw.e, dump = rw.dump, kc = zz > 0 ? 1 : sstep(rw.c), behind = clamp((zz + 2.5) / 3.5, 0, 1), top = 1 - 0.66 * dump;
-    var boil = zz > 0 ? 0.55 * clamp(zz / 2, 0, 1) * (1 - clamp((zz - 8) / 8, 0, 1)) : 0, lipW = Math.max(kc, Math.min(1, (1 - kc) * 0.75));
+    var boil = zz > 0 ? 0.55 * clamp(zz / 2, 0, 1) * (1 - clamp((zz - 8) / 8, 0, 1)) : 0, lipW = Math.max(kc, Math.min(1, (1 - kc) * 0.75)), reach = 0.6 * FACE * Math.pow(kc, 0.8), dark = zz > 0 ? 0 : kc;
     for (i = 0; i < R; i++, v++) {
       var u = wus[i]; profile(u, zz, _wo); var y = _wo.y, f = 0, thn;
       if (u <= 0.7) {
@@ -690,6 +717,7 @@ function updateWave(now) {      // follow the moving sections: heights, thrown l
       if (behind > f) f = behind;                                                             // white water at and behind the break
       if (boil > 0 && u > 0.04 && u < 0.97) y += boil * (0.5 + 0.5 * Math.sin(now * 0.007 + wLump[v])) * (0.6 + 0.4 * Math.sin(now * 0.0031 + wLump[v] * 3));
       pos[v * 3] = _wo.x; pos[v * 3 + 1] = y; fo[v] = f; th[v] = thn;
+      shd[v] = u <= 0.7 ? dark * clamp((reach - _wo.x) / 2.2, 0, 1) : u <= 0.85 ? dark * 0.3 : 0;      // the face under the lip, and a little on the lip's underside
     }
   }
   for (j = 0, v = 0; j < J; j++) for (i = 0; i < R; i++, v++) {
@@ -699,7 +727,7 @@ function updateWave(now) {      // follow the moving sections: heights, thrown l
     var nx = zy * uz - zzz * uy, ny = zzz * ux - zx * uz, nz = zx * uy - zy * ux, l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
     nor[v * 3] = nx / l; nor[v * 3 + 1] = ny / l; nor[v * 3 + 2] = nz / l;
   }
-  waveGeo.attributes.position.needsUpdate = waveGeo.attributes.normal.needsUpdate = waveGeo.attributes.aFoam.needsUpdate = waveGeo.attributes.aThin.needsUpdate = true;
+  waveGeo.attributes.position.needsUpdate = waveGeo.attributes.normal.needsUpdate = waveGeo.attributes.aFoam.needsUpdate = waveGeo.attributes.aThin.needsUpdate = waveGeo.attributes.aShade.needsUpdate = true;
 }
 
 // ---------- Surfers: a jointed figure posed every frame (legs and arms solved from where the feet and hands should be) ----------
@@ -783,14 +811,11 @@ var meshMe = makeSurfer(0xff5a3c, 0x10333a, 0xff5a3c, 0x2b1c14), meshRv = makeSu
 var TRAIL_VS = 'attribute float aAge; attribute float aSide; attribute float aStr; varying vec3 vW; varying float vAge; varying float vSide; varying float vStr;\n' +
   'void main(){ vW=position; vAge=aAge; vSide=aSide; vStr=aStr; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.0); }';
 var TRAIL_FS = [
-  'uniform float uFlow,uFogNear,uFogFar; uniform vec3 uCam,uFog;',
+  'uniform float uFlow,uFogNear,uFogFar; uniform vec3 uCam,uFog; uniform sampler2D uNoise;',
   'varying vec3 vW; varying float vAge; varying float vSide; varying float vStr;',
-  'float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }',
-  'float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);',
-  '  return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y); }',
   'void main(){',
   '  vec2 q=vec2(vW.x-vW.y*0.8, vW.z-uFlow);',
-  '  float n=noise(q*2.2)*0.6+noise(q*5.3+7.0)*0.4;',
+  '  float n=texture2D(uNoise,q*0.3).r*0.7+texture2D(uNoise,q*0.9+0.37).g*0.5;',
   '  float s=abs(vSide);',
   '  float across=smoothstep(1.0,0.7,s)*(0.5+0.5*smoothstep(0.15,0.75,s));',     // soft outer edge, brighter rails, churned middle
   '  float erode=smoothstep(vAge*1.1-0.1,vAge*1.1+0.35,n+0.12);',               // foam breaks into patches as it ages
@@ -806,7 +831,7 @@ function Trail() {
   g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('aStr', new THREE.BufferAttribute(this.str, 1));
   g.setAttribute('aAge', new THREE.BufferAttribute(age, 1)); g.setAttribute('aSide', new THREE.BufferAttribute(side, 1)); g.setIndex(idx);
   this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
-    uniforms: { uFlow: waterU.uFlow, uCam: waterU.uCam, uFog: waterU.uFog, uFogNear: waterU.uFogNear, uFogFar: waterU.uFogFar },
+    uniforms: { uFlow: waterU.uFlow, uCam: waterU.uCam, uFog: waterU.uFog, uFogNear: waterU.uFogNear, uFogFar: waterU.uFogFar, uNoise: waterU.uNoise },
     vertexShader: TRAIL_VS, fragmentShader: TRAIL_FS, transparent: true, side: THREE.DoubleSide, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
   this.mesh.frustumCulled = false; scene.add(this.mesh);
@@ -955,6 +980,9 @@ function pop(text, sub, color) {
 }
 var toastEl = $('toast');
 function toast(text, color) { toastEl.textContent = text; toastEl.style.color = color || ''; toastEl.classList.remove('go'); void toastEl.offsetWidth; toastEl.classList.add('go'); }
+var hudC = {}, hudEl = {};
+function hudSet(id, v) { if (hudC[id] !== v) { hudC[id] = v; (hudEl[id] || (hudEl[id] = $(id))).textContent = v; } }
+function hudStyle(id, prop, v) { var k = id + prop; if (hudC[k] !== v) { hudC[k] = v; (hudEl[id] || (hudEl[id] = $(id))).style[prop] = v; } }
 var zoneEl = $('zone');
 function zoneBanner(z) { zoneEl.textContent = z.name; var sm = document.createElement('small'); sm.textContent = z.sub; zoneEl.appendChild(sm); zoneEl.classList.remove('go'); void zoneEl.offsetWidth; zoneEl.classList.add('go'); }
 function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
@@ -1346,18 +1374,18 @@ function tick(now) {
   camera.fov += (fovT - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix();
   waterU.uCam.value.copy(camera.position);
   renderer.render(scene, camera);
-  // Slow phone: after a second of frames under about 40 a second, render fewer pixels (down to 0.75 of the screen's).
-  if (!TEST) { if (dt > 0.026) slowN++; else fastN++; if (slowN + fastN >= 60) { if (slowN > 40 && pxr > 0.75) { pxr = Math.max(0.75, pxr - 0.25); renderer.setPixelRatio(pxr); resize(); } slowN = fastN = 0; } }
+  // Slow phone: whenever most of the last 40 frames ran under about 50 a second, render fewer pixels (down to 0.7 of the screen's).
+  if (!TEST) { if (dt > 0.0205) slowN++; else fastN++; if (slowN + fastN >= 40) { if (slowN > 24 && pxr > 0.7) { pxr = Math.max(0.7, pxr - 0.2); renderer.setPixelRatio(pxr); resize(); } slowN = fastN = 0; } }
 
-  if (!el.hud.hidden) {
-    $('meScore').textContent = Math.round(me.score); $('rvScore').textContent = Math.round(rival.score);
-    $('clock').textContent = fmt(phase === 'count' ? HEAT : timeLeft);
-    $('dotMe').style.left = (4 + me.d / DMAX * 94) + '%'; $('dotRv').style.left = (4 + rival.d / DMAX * 94) + '%';
+  if (!el.hud.hidden) {      // only touch the page when a value actually changed; every write costs layout time
+    hudSet('meScore', Math.round(me.score)); hudSet('rvScore', Math.round(rival.score)); hudSet('clock', fmt(phase === 'count' ? HEAT : timeLeft));
+    hudStyle('dotMe', 'left', (4 + me.d / DMAX * 94).toFixed(1) + '%'); hudStyle('dotRv', 'left', (4 + rival.d / DMAX * 94).toFixed(1) + '%');
     var full = me.stoke >= 1, on = me.boostT > 0;
-    $('stokeFill').style.width = (on ? me.boostT / 4 * 100 : me.stoke * 100) + '%'; $('stoke').classList.toggle('full', full && !on);
-    $('stokeTxt').textContent = on ? 'Boost x2' : full ? 'Both thumbs: boost' : 'Stoke';
-    $('hint').classList.toggle('off', phase === 'play' && HEAT - timeLeft > 9);
-    var cb = $('combo'); cb.hidden = me.combo < 2; if (me.combo > 1) cb.textContent = 'x' + me.combo + ' combo';
+    hudStyle('stokeFill', 'width', Math.round(on ? me.boostT / 4 * 100 : me.stoke * 100) + '%');
+    hudSet('stokeTxt', on ? 'Boost x2' : full ? 'Both thumbs: boost' : 'Stoke');
+    var hk = (full && !on ? 1 : 0) + (phase === 'play' && HEAT - timeLeft > 9 ? 2 : 0) + (me.combo > 1 ? 4 : 0);
+    if (hk !== hudC.flags) { hudC.flags = hk; $('stoke').classList.toggle('full', !!(hk & 1)); $('hint').classList.toggle('off', !!(hk & 2)); $('combo').hidden = !(hk & 4); }
+    if (me.combo > 1) hudSet('combo', 'x' + me.combo + ' combo');
   }
   if (noiseGain) noiseGain.gain.value = muted ? 0 : (phase === 'play' ? 0.04 + me.v / 27 * 0.09 + (me.inBarrel ? 0.07 : 0) : 0.025);
 }
